@@ -37,6 +37,8 @@ class EngineeringRoomAvailabilityIsolatedConcurrencyProofTest extends TestCase
         $this->assertSame(1, $result['release_concurrency']['final_released_block_count'] ?? -1);
         $this->assertSame(0, $result['release_concurrency']['orphan_evidence_count'] ?? -1);
 
+        $this->assertSame([1, 2], $result['retained_revisions'] ?? []);
+
         $this->assertTrue($result['db_dropped'] ?? false, 'Disposable database must be dropped. Drop error: ' . ($result['drop_error'] ?? 'none'));
     }
 

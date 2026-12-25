@@ -45,8 +45,7 @@ class EngineeringRoomAvailabilityFrontDeskReadBoundaryTest extends PostgresTestC
 
         $before = $this->domainTableCounts();
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->frontDeskActor, 'web')
+        $this->asEngineeringWebActor($this->frontDeskActor)
             ->get("/frontdesk/engineering-availability/{$room}?availability_status=ENGINEERING_AVAILABLE&property_id=fake&released_by=fake")
             ->assertOk()
             ->assertJsonPath('engineering_availability.property_id', $this->property->id)
@@ -55,8 +54,7 @@ class EngineeringRoomAvailabilityFrontDeskReadBoundaryTest extends PostgresTestC
 
         $this->assertSame($before, $this->domainTableCounts());
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->frontDeskActor, 'web')
+        $this->asEngineeringWebActor($this->frontDeskActor)
             ->post('/frontdesk/engineering-availability/' . $room, ['availability_status' => EngineeringRoomAvailabilityProjectionService::AVAILABLE])
             ->assertMethodNotAllowed();
     }

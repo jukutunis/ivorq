@@ -48,8 +48,7 @@ class EngineeringRoomAvailabilityAuthorizationTest extends PostgresTestCase
 
         $viewer->givePermissionTo(EngineeringRoomAvailabilityProjectionService::ENGINEERING_VIEW_PERMISSION);
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($viewer, 'web')
+        $this->asEngineeringWebActor($viewer)
             ->get("/operations/engineering-room-availability/{$room}")
             ->assertOk()
             ->assertJsonPath('engineering_availability.availability_status', EngineeringRoomAvailabilityProjectionService::AVAILABLE);
@@ -89,14 +88,12 @@ class EngineeringRoomAvailabilityAuthorizationTest extends PostgresTestCase
             'frontdesk-boundary-' . $room
         );
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->frontDeskActor, 'web')
+        $this->asEngineeringWebActor($this->frontDeskActor)
             ->get("/frontdesk/engineering-availability/{$room}")
             ->assertOk()
             ->assertJsonPath('engineering_availability.availability_status', EngineeringRoomAvailabilityProjectionService::BLOCKED);
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->frontDeskActor, 'web')
+        $this->asEngineeringWebActor($this->frontDeskActor)
             ->post('/operations/engineering-room-availability/blocks', [
                 'room_id' => $room,
                 'block_reason' => 'Browser attempt',
@@ -104,8 +101,7 @@ class EngineeringRoomAvailabilityAuthorizationTest extends PostgresTestCase
             ])
             ->assertForbidden();
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->frontDeskActor, 'web')
+        $this->asEngineeringWebActor($this->frontDeskActor)
             ->post("/operations/engineering-room-availability/blocks/{$block->id}/release", [
                 'release_reason' => 'Browser attempt',
                 'idempotency_context' => 'fd-release-' . Str::ulid(),

@@ -266,6 +266,7 @@ try {
 
     setPermissionsTeamId($propertyId);
     $actor = \Modules\Foundation\User\Models\User::findOrFail($actorId);
+    $actor->properties()->attach($propertyId, ['status' => 'active', 'is_default' => true, 'joined_at' => now()]);
     $actor->givePermissionTo([
         \Modules\Operations\Engineering\Services\EngineeringRoomAvailabilityBlockService::BLOCK_PERMISSION,
         \Modules\Operations\Engineering\Services\EngineeringRoomAvailabilityBlockService::RELEASE_PERMISSION,
@@ -282,24 +283,14 @@ try {
     $workerConfig = $config + ['db_name' => $dbName, 'barrier_dir' => $barrierDir, 'base_path' => $basePath];
     $result['create_concurrency'] = eraRunScenario($workerConfig, 'create', $fixture);
 
-    \Illuminate\Support\Facades\DB::table('engineering_room_availability_blocks')->delete();
-    $blockId = (string) \Illuminate\Support\Str::ulid();
-    \Illuminate\Support\Facades\DB::table('engineering_room_availability_blocks')->insert([
-        'id' => $blockId,
-        'property_id' => $propertyId,
-        'room_id' => $roomId,
-        'block_status' => 'ACTIVE',
-        'block_reason' => 'Concurrency release fixture',
-        'started_at' => now(),
-        'started_by' => $actorId,
-        'idempotency_key' => 'release-fixture-' . \Illuminate\Support\Str::ulid(),
-        'created_by' => $actorId,
-        'updated_by' => $actorId,
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
+    $blockId = \Illuminate\Support\Facades\DB::table('engineering_room_availability_blocks')
+        ->where('property_id', $propertyId)->where('room_id', $roomId)->where('block_status', 'ACTIVE')->value('id');
+    if (! $blockId) {
+        throw new RuntimeException('No created active block available for release proof.');
+    }
     $fixture['block_id'] = $blockId;
     $result['release_concurrency'] = eraRunScenario($workerConfig, 'release', $fixture);
+    $result['retained_revisions'] = \Illuminate\Support\Facades\DB::table('engineering_availability_changes')->where('property_id', $propertyId)->orderBy('revision')->pluck('revision')->map(fn ($revision) => (int) $revision)->all();
 } catch (Throwable $exception) {
     $result['error'] = $exception->getMessage() . ' in ' . $exception->getFile() . ':' . $exception->getLine();
 }

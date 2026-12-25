@@ -43,8 +43,7 @@ class EngineeringRoomAvailabilityBlockLifecycleTest extends PostgresTestCase
 
         $before = $this->domainTableCounts();
 
-        $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->engineeringActor, 'web')
+        $this->asEngineeringWebActor($this->engineeringActor)
             ->post('/operations/engineering-room-availability/blocks', [
                 'property_id' => $this->otherProperty->id,
                 'room_id' => $room,
@@ -67,8 +66,7 @@ class EngineeringRoomAvailabilityBlockLifecycleTest extends PostgresTestCase
                 'released_by',
             ]);
 
-        $response = $this->withSession($this->propertySession($this->property))
-            ->actingAs($this->engineeringActor, 'web')
+        $response = $this->asEngineeringWebActor($this->engineeringActor)
             ->post('/operations/engineering-room-availability/blocks', [
                 'room_id' => $room,
                 'block_reason' => 'Bathroom ceiling opened for repair',
@@ -87,7 +85,8 @@ class EngineeringRoomAvailabilityBlockLifecycleTest extends PostgresTestCase
 
         $after = $this->domainTableCounts();
         $this->assertSame(($before['engineering_room_availability_blocks'] ?? 0) + 1, $after['engineering_room_availability_blocks']);
-        unset($before['engineering_room_availability_blocks'], $after['engineering_room_availability_blocks']);
+        $this->assertSame($before['engineering_availability_changes'] + 1, $after['engineering_availability_changes']);
+        unset($before['engineering_room_availability_blocks'], $after['engineering_room_availability_blocks'], $before['engineering_availability_changes'], $after['engineering_availability_changes']);
         $this->assertSame($before, $after);
 
         $this->expectException(DomainException::class);
@@ -221,7 +220,7 @@ class EngineeringRoomAvailabilityBlockLifecycleTest extends PostgresTestCase
         app(CurrentPropertyService::class)->setPropertyId($this->otherProperty->id);
         session($this->propertySession($this->otherProperty));
 
-        $this->expectException(DomainException::class);
+        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
         app(EngineeringRoomAvailabilityBlockService::class)->release(
             $this->engineeringActor,
             $block->id,

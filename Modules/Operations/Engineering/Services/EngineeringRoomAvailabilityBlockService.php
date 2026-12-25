@@ -7,7 +7,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Modules\Foundation\Audit\Models\AuditLog;
 use Modules\Foundation\Authorization\Services\SensitiveActionConfirmationService;
-use Modules\Foundation\Property\Models\Property;
 use Modules\Foundation\User\Models\User;
 use Modules\Operations\Engineering\Enums\EngineeringRoomAvailabilityBlockStatusEnum;
 use Modules\Operations\Engineering\Models\EngineeringRoomAvailabilityBlock;
@@ -15,8 +14,6 @@ use Modules\Operations\Engineering\Models\PreventiveMaintenance;
 use Modules\Operations\Engineering\Models\PreventiveMaintenanceTask;
 use Modules\Operations\Engineering\Models\WorkOrder;
 use Modules\Operations\Housekeeping\Models\Room;
-use Shared\Services\CurrentPropertyService;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class EngineeringRoomAvailabilityBlockService
 {
@@ -24,7 +21,7 @@ class EngineeringRoomAvailabilityBlockService
     public const RELEASE_PERMISSION = 'engineering.room-availability.release';
     public const RELEASE_INTENT = 'engineering-room-availability-release';
 
-    public function __construct(private readonly SensitiveActionConfirmationService $confirmationService) {}
+    public function __construct(private readonly SensitiveActionConfirmationService $confirmationService, private readonly EngineeringAvailabilityAuthority $authority) {}
 
     public function block(
         User $actor,
@@ -34,14 +31,7 @@ class EngineeringRoomAvailabilityBlockService
         ?string $sourceId,
         string $idempotencyKey
     ): EngineeringRoomAvailabilityBlock {
-        if (! $actor->can(self::BLOCK_PERMISSION)) {
-            throw new HttpException(403, 'Engineering room availability block permission is required.');
-        }
-
-        $propertyId = $this->activePropertyId();
-        $this->assertActiveProperty($propertyId);
-
-        return DB::transaction(function () use ($actor, $propertyId, $roomId, $blockReason, $sourceType, $sourceId, $idempotencyKey) {
+        return $this->authority->underGate($actor, self::BLOCK_PERMISSION, function (User $actor, string $propertyId) use ($roomId, $blockReason, $sourceType, $sourceId, $idempotencyKey) {
             $room = $this->lockRoom($propertyId, $roomId);
             $this->assertSource($propertyId, $room->id, $sourceType, $sourceId);
 
@@ -88,6 +78,7 @@ class EngineeringRoomAvailabilityBlockService
                 'idempotency_key' => $idempotencyKey,
             ]);
 
+            $this->recordEvidence($actor, $block->fresh(), null);
             $this->audit('engineering_room_availability_block_created', $actor, $block, [
                 'property_id' => $propertyId,
                 'room_id' => $room->id,
@@ -107,25 +98,19 @@ class EngineeringRoomAvailabilityBlockService
         string $releaseReason,
         string $idempotencyContext
     ): EngineeringRoomAvailabilityBlock {
-        if (! $actor->can(self::RELEASE_PERMISSION)) {
-            throw new HttpException(403, 'Engineering room availability release permission is required.');
-        }
-
-        $propertyId = $this->activePropertyId();
-        $this->assertActiveProperty($propertyId);
-
-        return DB::transaction(function () use ($actor, $propertyId, $blockId, $releaseReason, $idempotencyContext) {
-            $block = EngineeringRoomAvailabilityBlock::withoutGlobalScopes()
-                ->whereKey($blockId)
-                ->where('property_id', $propertyId)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $block) {
+        return $this->authority->underGate($actor, self::RELEASE_PERMISSION, function (User $actor, string $propertyId) use ($blockId, $releaseReason, $idempotencyContext) {
+            $roomId = EngineeringRoomAvailabilityBlock::withoutGlobalScopes()
+                ->whereKey($blockId)->where('property_id', $propertyId)->value('room_id');
+            if (! $roomId) {
                 throw new DomainException('Engineering availability block was not found for the active property.');
             }
-
-            $room = $this->lockRoom($propertyId, $block->room_id);
+            $room = $this->lockRoom($propertyId, $roomId, true);
+            $block = EngineeringRoomAvailabilityBlock::withoutGlobalScopes()
+                ->whereKey($blockId)->where('property_id', $propertyId)->where('room_id', $roomId)
+                ->lockForUpdate()->first();
+            if (! $block) {
+                throw new DomainException('Engineering availability block changed before release.');
+            }
             $this->assertSource($propertyId, $room->id, $block->source_type, $block->source_id);
 
             if ($block->block_status !== EngineeringRoomAvailabilityBlockStatusEnum::Active) {
@@ -144,6 +129,7 @@ class EngineeringRoomAvailabilityBlockService
                 throw new DomainException('Sensitive action confirmation evidence does not match the current Engineering availability release.');
             }
 
+            $before = $block->getAttributes();
             $block->update([
                 'block_status' => EngineeringRoomAvailabilityBlockStatusEnum::Released,
                 'released_at' => now(),
@@ -151,6 +137,7 @@ class EngineeringRoomAvailabilityBlockService
                 'release_reason' => $releaseReason,
             ]);
 
+            $this->recordEvidence($actor, $block->fresh(), $before);
             $this->confirmationService->invalidate($actor, self::RELEASE_INTENT, session('active_company_id'), $propertyId);
 
             $this->audit('engineering_room_availability_block_released', $actor, $block->fresh(), [
@@ -189,33 +176,13 @@ class EngineeringRoomAvailabilityBlockService
         return hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
-    private function activePropertyId(): string
-    {
-        return app(CurrentPropertyService::class)->resolveOrFail();
-    }
-
-    private function assertActiveProperty(string $propertyId): void
-    {
-        $query = Property::withoutGlobalScopes()
-            ->whereKey($propertyId)
-            ->where('is_active', true);
-
-        $companyId = session('active_company_id');
-        if ($companyId !== null) {
-            $query->where('company_id', $companyId);
-        }
-
-        if (! $query->exists()) {
-            throw new HttpException(403, 'Active property is required.');
-        }
-    }
-
-    private function lockRoom(string $propertyId, string $roomId): Room
+    private function lockRoom(string $propertyId, string $roomId, bool $allowRetiredForRelease = false): Room
     {
         $room = Room::withoutGlobalScopes()
             ->whereKey($roomId)
             ->where('property_id', $propertyId)
             ->where('is_active', true)
+            ->when(! $allowRetiredForRelease, fn ($query) => $query->whereNull('deleted_at'))
             ->lockForUpdate()
             ->first();
 
@@ -306,6 +273,21 @@ class EngineeringRoomAvailabilityBlockService
         if (! $pm) {
             throw new DomainException('Engineering PM task source does not belong to the active property and room.');
         }
+    }
+
+    private function recordEvidence(User $actor, EngineeringRoomAvailabilityBlock $block, ?array $before): void
+    {
+        $fields = array_flip(['id', 'property_id', 'room_id', 'block_status', 'started_at', 'started_by', 'released_at', 'released_by', 'source_type', 'source_id']);
+        $revision = (int) DB::table('engineering_availability_changes')->where('property_id', $block->property_id)->max('revision');
+        DB::table('engineering_availability_changes')->insert([
+            'property_id' => $block->property_id,
+            'revision' => $revision + 1,
+            'block_id' => $block->id,
+            'before_state' => $before === null ? null : json_encode(array_intersect_key($before, $fields), JSON_THROW_ON_ERROR),
+            'after_state' => json_encode(array_intersect_key($block->getAttributes(), $fields), JSON_THROW_ON_ERROR),
+            'actor_id' => $actor->id,
+            'recorded_at' => now()->utc()->format('Y-m-d H:i:sP'),
+        ]);
     }
 
     /**

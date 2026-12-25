@@ -171,6 +171,8 @@ trait CreatesEngineeringRoomAvailabilityData
             'room_blocks',
             'work_orders',
             'engineering_room_availability_blocks',
+            'engineering_availability_changes',
+            'engineering_availability_certifications',
             'stays',
             'folios',
             'folio_items',
@@ -197,6 +199,25 @@ trait CreatesEngineeringRoomAvailabilityData
     /**
      * @return array<string, string>
      */
+    private ?string $engineeringWebActorId = null;
+
+    protected function asEngineeringWebActor(User $actor): static
+    {
+        if ($this->engineeringWebActorId === $actor->id) {
+            return $this;
+        }
+        $login = $this->withSession(['login.tenant_id' => $this->property->company_id])->post('/login', [
+            'email' => $actor->email, 'password' => 'password',
+        ]);
+        $login->assertRedirect();
+        $cookie = $login->getCookie(config('session.cookie'));
+        $this->assertNotNull($cookie);
+        $this->assertDatabaseHas('user_sessions', ['user_id' => $actor->id, 'property_id' => $this->property->id, 'channel' => 'web']);
+        $this->withCookie(config('session.cookie'), $cookie->getValue());
+        $this->engineeringWebActorId = $actor->id;
+        return $this;
+    }
+
     protected function propertySession(Property $property): array
     {
         return [
