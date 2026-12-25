@@ -7,10 +7,13 @@ use Illuminate\Database\Eloquent\Collection;
 use Modules\Operations\Housekeeping\Enums\RoomCleanlinessStatusEnum;
 use Modules\Operations\Housekeeping\Enums\RoomOccupancyStatusEnum;
 use Modules\Operations\Housekeeping\Models\Room;
+use Modules\Operations\Housekeeping\Services\HousekeepingRoomCatalogService;
 use Shared\Exceptions\NotFoundException;
 
 class RoomRepository
 {
+    public function __construct(private HousekeepingRoomCatalogService $catalog) {}
+
     public function paginate(int $perPage = 15): LengthAwarePaginator
     {
         $query = Room::with('zone')->orderBy('room_number');
@@ -36,20 +39,17 @@ class RoomRepository
 
     public function create(array $data): Room
     {
-        return Room::create($data)->fresh();
+        return $this->catalog->create($data);
     }
 
     public function update(string $id, array $data): Room
     {
-        $room = $this->find($id);
-        $room->update($data);
-
-        return $room->fresh();
+        return $this->catalog->update($id, $data);
     }
 
     public function delete(string $id): bool
     {
-        return $this->find($id)->delete();
+        return $this->catalog->delete($id);
     }
 
     public function byZone(string $zoneId): Collection

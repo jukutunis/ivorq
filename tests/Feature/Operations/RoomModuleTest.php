@@ -113,11 +113,15 @@ class RoomModuleTest extends TestCase
         $propertyA  = $this->createProperty($company);
         $propertyB  = $this->createProperty($company, ['code' => 'PB10']);
         $adminA     = $this->createPropertyAdmin($propertyA);
+        $adminB     = $this->createPropertyAdmin($propertyB);
 
         $this->actingAs($adminA);
+        app(CurrentPropertyService::class)->setId($propertyA->id);
         $repo = app(RoomRepository::class);
 
         $roomA = $repo->create(['property_id' => $propertyA->id, 'room_number' => '101', 'room_type' => 'standard', 'cleanliness_status' => 'dirty']);
+        $this->actingAs($adminB);
+        app(CurrentPropertyService::class)->setId($propertyB->id);
         $roomB = $repo->create(['property_id' => $propertyB->id, 'room_number' => '101', 'room_type' => 'standard', 'cleanliness_status' => 'dirty']);
 
         $this->assertNotSame($roomA->id, $roomB->id);
