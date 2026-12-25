@@ -99,15 +99,9 @@ class RoomBlockController extends Controller
             ->with('success', 'Room block updated successfully.');
     }
 
-    public function destroy(string $room_block): RedirectResponse
+    public function destroy(string $room_block): never
     {
-        $model = $this->roomBlockService->find($room_block);
-        $this->authorize('delete', $model);
-
-        $model->delete();
-
-        return redirect()->route('operations.pms.room-blocks.index')
-            ->with('success', 'Room block deleted.');
+        $this->roomBlockService->delete($room_block);
     }
 
     public function release(ReleaseRoomBlockRequest $request, string $room_block): JsonResponse

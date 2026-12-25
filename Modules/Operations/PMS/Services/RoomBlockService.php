@@ -87,6 +87,24 @@ class RoomBlockService
         });
     }
 
+    /** The retained block is not a disposable row; deletion is always denied. */
+    public function delete(string $id): never
+    {
+        $this->authority->require('pms.room-block.view');
+        [, $propertyId] = $this->authority->require('pms.room-block.delete');
+
+        DB::transaction(function () use ($id, $propertyId): never {
+            $this->lockProperty($propertyId);
+            // Revalidate current authority after waiting for the Property gate.
+            $this->authority->require('pms.room-block.view');
+            [, $currentPropertyId] = $this->authority->require('pms.room-block.delete');
+            abort_unless($currentPropertyId === $propertyId, 403);
+            $this->locked($id, $propertyId);
+
+            abort(409, RoomBlock::DELETION_DISABLED);
+        });
+    }
+
     public function release(string $id): RoomBlock
     {
         [$actor, $propertyId] = $this->authority->require('pms.room-block.edit');

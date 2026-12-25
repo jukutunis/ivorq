@@ -19,6 +19,14 @@ class RoomBlock extends Model
 {
     use HasUlid, HasAuditColumns, BelongsToProperty, SoftDeletes;
 
+    public const DELETION_DISABLED = 'Room blocks cannot be deleted. Release an active block and retain its history.';
+
+    /** Retain block evidence, including instance delete/force-delete/quiet delete. */
+    public function delete(): never
+    {
+        abort(409, self::DELETION_DISABLED);
+    }
+
     protected $fillable = [
         'property_id',
         'room_id',

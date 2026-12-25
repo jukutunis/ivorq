@@ -63,9 +63,10 @@ class RoomBlockRepository
         return $block->fresh();
     }
 
-    public function delete(string $id): bool
+    public function delete(string $id): never
     {
-        return $this->find($id)->delete();
+        // A repository call must not bypass the retained-history policy.
+        abort(409, RoomBlock::DELETION_DISABLED);
     }
 
     // ── Specialised queries ──────────────────────────────────────────────────
