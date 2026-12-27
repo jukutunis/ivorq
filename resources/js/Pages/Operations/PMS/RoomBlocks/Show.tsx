@@ -3,9 +3,11 @@ import { Link, router } from '@inertiajs/react';
 import { RoomBlock, EnumOption } from '@/Types';
 import { useState } from 'react';
 import axios from 'axios';
+import RoomBlockHistoryTimeline, { type RoomBlockHistory } from './RoomBlockHistoryTimeline';
 
 interface Props {
     room_block: RoomBlock;
+    room_block_history: RoomBlockHistory;
 }
 
 function blockStatusBadge(status: EnumOption) {
@@ -22,7 +24,7 @@ function blockStatusBadge(status: EnumOption) {
     );
 }
 
-export default function RoomBlockShow({ room_block }: Props) {
+export default function RoomBlockShow({ room_block, room_block_history }: Props) {
     const [loading, setLoading] = useState(false);
     const statusVal = String(room_block.status.value);
 
@@ -112,6 +114,8 @@ export default function RoomBlockShow({ room_block }: Props) {
                     Created {room_block.created_at}
                 </div>
             </div>
+
+            <RoomBlockHistoryTimeline history={room_block_history} />
 
             {/* Actions */}
             {statusVal === 'active' && (

@@ -15,11 +15,13 @@ use Modules\Operations\PMS\Http\Requests\UpdateRoomBlockRequest;
 use Modules\Operations\PMS\Http\Resources\RoomBlockResource;
 use Modules\Operations\PMS\Models\RoomBlock;
 use Modules\Operations\PMS\Services\RoomBlockService;
+use Modules\Operations\PMS\Services\RoomBlockHistoryService;
 
 class RoomBlockController extends Controller
 {
     public function __construct(
         private RoomBlockService $roomBlockService,
+        private RoomBlockHistoryService $roomBlockHistoryService,
     ) {}
 
     public function index(): Response
@@ -65,11 +67,13 @@ class RoomBlockController extends Controller
 
     public function show(string $room_block): Response
     {
-        $model = $this->roomBlockService->find($room_block);
+        $detail = $this->roomBlockHistoryService->read($room_block);
+        $model = $detail['block'];
         $this->authorize('view', $model);
 
         return Inertia::render('Operations/PMS/RoomBlocks/Show', [
-            'room_block' => new RoomBlockResource($model),
+            'room_block' => (new RoomBlockResource($model))->resolve(request()),
+            'room_block_history' => $detail['history'],
         ]);
     }
 
