@@ -28,8 +28,13 @@ class RoomBlockHistoryService
             // Reuse the same gate and current session/token recheck as cooperating PMS writers.
             // This read does not change a domain row, revision or permission.
             $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.view');
-            $block = RoomBlock::query()->where('property_id', $propertyId)
-                ->with(['room', 'releasedBy'])->lockForUpdate()->findOrFail($id);
+            $block = RoomBlock::query()->where('property_id', $propertyId)->lockForUpdate()->findOrFail($id);
+            // The legacy block has independent Property and room FKs. The HK Room
+            // model is not a Property-scoped model; validate before loading any detail.
+            $roomLock = DB::getDriverName() === 'pgsql' ? 'for share' : true;
+            abort_unless(DB::table('rooms')->where('property_id', $propertyId)->where('id', $block->room_id)
+                ->lock($roomLock)->first(), 404);
+            $block->load(['room' => fn ($query) => $query->where('property_id', $propertyId), 'releasedBy']);
             $history = $this->assess($propertyId, $block);
 
             return ['block' => $block, 'history' => $history];

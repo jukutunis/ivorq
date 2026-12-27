@@ -148,6 +148,33 @@ class PmsRoomBlockHistoryReaderTest extends PostgresTestCase
         }
     }
 
+    public function test_current_foreign_room_reference_is_denied_before_detail_or_history_is_returned(): void
+    {
+        [$property, $actor, $room, $service, $reader] = $this->fixture();
+        $observed = $this->block($service, $room);
+        $legacy = $this->makePmsRoomBlock($this->makePmsRoom($property));
+        $foreign = $this->makePmsRoom($this->createProperty($this->createCompany()));
+        $this->actingAs($actor);
+        app(CurrentPropertyService::class)->setId($property->id);
+        foreach ([$observed, $legacy] as $block) {
+            // Legacy schema permits independent property_id and room_id FKs.
+            DB::table('room_blocks')->where('id', $block->id)->update(['room_id' => $foreign->id]);
+            try {
+                $reader->read($block->id);
+                $this->fail('Foreign current room must never return a detail model.');
+            } catch (HttpException $e) {
+                $this->assertSame(404, $e->getStatusCode());
+            }
+        }
+        // A retained local soft-deleted room remains a valid historical identity.
+        DB::table('room_blocks')->where('id', $observed->id)->update(['room_id' => $room->id]);
+        DB::table('rooms')->where('id', $room->id)->update(['deleted_at' => now()]);
+        $result = $reader->read($observed->id);
+        $this->assertSame($observed->id, $result['block']->id);
+        $this->assertNull($result['block']->room);
+        $this->assertSame('observed_consistent', $result['history']['status']);
+    }
+
     private function appendFixture(string $property, string $block, int $revision, mixed $before, mixed $after, string $actor): void
     {
         DB::table('pms_room_block_changes')->insert([
