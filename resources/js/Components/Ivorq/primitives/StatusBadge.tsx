@@ -8,6 +8,7 @@ export type BadgeStatus =
   | 'inspection'
   | 'pending'
   | 'neutral'
+  | 'default'
   | 'draft'
   | 'overdue'
   | 'vacant'
@@ -23,7 +24,7 @@ interface StatusBadgeProps {
 }
 
 export default function StatusBadge({ status, className = '', style, children }: StatusBadgeProps) {
-  const combinedClass = ['badge', `b-${status}`, className].filter(Boolean).join(' ');
+  const combinedClass = ['badge', `b-${status === 'default' ? 'neutral' : status}`, className].filter(Boolean).join(' ');
   return (
     <span className={combinedClass} style={style}>
       {children}

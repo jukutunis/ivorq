@@ -1,11 +1,11 @@
 import React from 'react';
 import { Link, usePage } from '@inertiajs/react';
-import Icon from '../primitives/Icon';
+import Icon, { type IconName } from '../primitives/Icon';
 
 export default function TopNav() {
   const { url } = usePage();
 
-  const navItems = [
+  const navItems: { href: string; name: IconName; label: string; color: string }[] = [
     { href: '/', name: 'home', label: 'Home', color: '#94A3B8' },
     { href: '/frontdesk', name: 'frontdesk', label: 'Front Desk', color: '#3B82F6' },
     { href: '/housekeeping', name: 'housekeeping', label: 'Housekeeping', color: '#10B981' },
@@ -26,7 +26,7 @@ export default function TopNav() {
           href={item.href} 
           className={`nav-item ${url.startsWith(item.href) && item.href !== '/' ? 'active' : ''}`}
         >
-          <Icon name={item.name as any} style={{ color: item.color, marginRight: '6px' }} />
+          <Icon name={item.name} style={{ color: item.color, marginRight: '6px' }} />
           {item.label}
         </Link>
       ))}

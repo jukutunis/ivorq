@@ -1,0 +1,9 @@
+# F16 — shared UI primitive compatibility
+
+Owner standing technical authorization 27 Dec 23:25 WITA. Exact accepted F15 predecessor PR #125 3926a195c15a913b4192d9bfbe6b22cabbdd30e0 / tree 8cc011191658732d0ec6af9ff9deb691ea3c8d87. No new architecture decision, permissions, routes, business behavior, finance actions, or production deployment.
+
+Existing workspace callers use ten unsupported Icon names (plus, check, x, arrow-left, file-text, credit-card, shield, save, note, alert-triangle). The shared Icon now derives its type from the actual static path registry, provides real stroke geometry, preserves prior 19 shapes, and marks decorative SVGs as such. TopNav checks names without bypass casts. Existing danger Button caller gets explicit red variant and disabled visual style with native button event semantics unchanged; default StatusBadge caller maps to existing neutral styling, not a new domain state.
+
+Full TypeScript diagnostic output reduced from 51 to 10: 39 missing Icon names and two variant mismatches resolved. All remaining errors exactly match the preceding known diagnostics; no new errors. Remaining ten are existing undefined route references in SupplierInvoice/InventoryReversal and invalid Inertia form chaining in FX adjustment. Those are separate existing workflow fixes, not permission to change financial decisions. Vite production build passed.
+
+Actual Chromium browser shared-component synthetic fixture: four checks passed, all 29 SVG icons with nonzero geometry and visible stroke, danger variant red plus mouse/keyboard and disabled semantics, default/neutral badge equal styles, mobile fit at 390px. Desktop/mobile screenshots and exact test script retained; zero console/local HTTP errors. This is a standalone rendered component test, not full business workspace or live data validation. No backend code changed, no backend test claim. Temporary local harness removed; no new repository dependencies.

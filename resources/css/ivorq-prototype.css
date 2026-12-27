@@ -348,6 +348,9 @@ body {
 .btn-secondary:hover { background: var(--surface-page); }
 .btn-success { background: var(--ready-green); color: white; }
 .btn-success:hover { background: #047857; }
+.btn-danger { background: var(--critical-red); color: white; }
+.btn-danger:hover { background: #b91c1c; }
+.btn:disabled { cursor: not-allowed; opacity: 0.55; }
 .btn-sm { padding: 4px 10px; font-size: 11px; }
 
 .finance-context-note {
