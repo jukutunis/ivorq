@@ -45,9 +45,12 @@ class RoomBlockService
             $data = $this->input->roomBlock($data, true);
             $this->assertNoOverlap($data['room_id'], $data['start_at'], $data['end_at'] ?? null);
 
-            return RoomBlock::create($data + [
+            $block = RoomBlock::create($data + [
                 'property_id' => $propertyId, 'status' => RoomBlockStatusEnum::Active->value,
             ])->fresh();
+            $this->recordObservation($propertyId, $actor->id, 'create', null, $block);
+
+            return $block;
         });
 
         event(new RoomBlockCreated($block));
@@ -81,9 +84,12 @@ class RoomBlockService
             if ($existing->status === RoomBlockStatusEnum::Active) {
                 $this->assertNoOverlap($merged['room_id'], $merged['start_at'], $merged['end_at'], $id);
             }
+            $before = $this->observedState($existing);
             $existing->update($data);
+            $after = $existing->fresh();
+            $this->recordObservation($propertyId, $actor->id, 'update', $before, $after);
 
-            return $existing->fresh();
+            return $after;
         });
     }
 
@@ -112,13 +118,16 @@ class RoomBlockService
             $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
             $block = $this->locked($id, $propertyId);
             $this->assertTransition($block, RoomBlockStatusEnum::Released);
+            $before = $this->observedState($block);
             $block->update([
                 'status' => RoomBlockStatusEnum::Released,
                 'released_at' => now(),
                 'released_by' => $actor->id,
             ]);
+            $after = $block->fresh();
+            $this->recordObservation($propertyId, $actor->id, 'release', $before, $after);
 
-            return $block->fresh();
+            return $after;
         });
 
         event(new RoomBlockReleased($block));
@@ -134,9 +143,12 @@ class RoomBlockService
             $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
             $block = $this->locked($id, $propertyId);
             $this->assertTransition($block, RoomBlockStatusEnum::Expired);
+            $before = $this->observedState($block);
             $block->update(['status' => RoomBlockStatusEnum::Expired]);
+            $after = $block->fresh();
+            $this->recordObservation($propertyId, $actor->id, 'expire', $before, $after);
 
-            return $block->fresh();
+            return $after;
         });
     }
 
@@ -158,10 +170,72 @@ class RoomBlockService
         return DB::transaction(function () use ($propertyId, $actor): int {
             $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
 
-            return RoomBlock::query()->where('property_id', $propertyId)->where('status', RoomBlockStatusEnum::Active)
-                ->whereNotNull('end_at')->where('end_at', '<=', now())
-                ->update(['status' => RoomBlockStatusEnum::Expired]);
+            $cutoff = now();
+            $eligible = RoomBlock::query()->where('property_id', $propertyId)->where('status', RoomBlockStatusEnum::Active)
+                ->whereNotNull('end_at')->where('end_at', '<=', $cutoff);
+            $blocks = (clone $eligible)->orderBy('id')->lockForUpdate()->get();
+            if ($blocks->isEmpty()) {
+                return 0;
+            }
+
+            // Keep the bulk update (no per-model events or different audit-column behavior).
+            $ids = $blocks->modelKeys();
+            $count = $eligible->whereKey($ids)->update(['status' => RoomBlockStatusEnum::Expired]);
+            if ($count !== count($ids)) {
+                throw new \RuntimeException('Room-block expiry observation count mismatch.');
+            }
+            $afterRows = RoomBlock::query()->where('property_id', $propertyId)->whereKey($ids)->get()->keyBy('id');
+            if ($afterRows->count() !== $count) {
+                throw new \RuntimeException('Room-block expiry observation rows missing.');
+            }
+            foreach ($blocks as $block) {
+                $after = $afterRows->get($block->id);
+                if (! $after instanceof RoomBlock || $after->status !== RoomBlockStatusEnum::Expired) {
+                    throw new \RuntimeException('Room-block expiry observation state mismatch.');
+                }
+                $this->recordObservation($propertyId, $actor->id, 'expire_overdue', $this->observedState($block), $after);
+            }
+
+            return $count;
         });
+    }
+
+    /** Exact persisted lifecycle fields only; these are not effective availability intervals. */
+    private function observedState(RoomBlock $block): array
+    {
+        $state = [];
+        foreach (['room_id', 'block_type', 'status', 'reason', 'start_at', 'end_at', 'released_at', 'released_by'] as $field) {
+            $state[$field] = $block->getRawOriginal($field);
+        }
+
+        return $state;
+    }
+
+    /** Private helper: called only after the existing authorized Property gate in the same transaction. */
+    private function recordObservation(string $propertyId, string $actorId, string $operation, ?array $before, RoomBlock $block): void
+    {
+        if (DB::transactionLevel() < 1 || $block->property_id !== $propertyId) {
+            throw new \LogicException('Room-block observation requires the scoped mutation transaction.');
+        }
+        $after = $this->observedState($block);
+        if ($before === $after) {
+            if ($operation !== 'update') {
+                throw new \RuntimeException('Room-block transition did not change observed state.');
+            }
+
+            return;
+        }
+        $revision = (int) DB::table('pms_room_block_changes')->where('property_id', $propertyId)->max('revision') + 1;
+        DB::table('pms_room_block_changes')->insert([
+            'property_id' => $propertyId,
+            'revision' => $revision,
+            'block_id' => $block->id,
+            'operation' => $operation,
+            'before_state' => $before === null ? null : json_encode($before, JSON_THROW_ON_ERROR),
+            'after_state' => json_encode($after, JSON_THROW_ON_ERROR),
+            'actor_id' => $actorId,
+            'recorded_at' => now()->utc()->format('Y-m-d H:i:sP'),
+        ]);
     }
 
     private function locked(string $id, string $propertyId): RoomBlock
