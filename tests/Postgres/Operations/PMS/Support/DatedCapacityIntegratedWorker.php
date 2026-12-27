@@ -50,6 +50,35 @@ try {
     Auth::setUser($actor);
     session(['active_company_id' => $config['company_id'], 'current_property_id' => $config['property_id'], 'active_property_id' => $config['property_id']]);
     app(CurrentPropertyService::class)->setId($config['property_id']);
+    $credential = null;
+    $mode = $config['revocation'] ?? null;
+    if (in_array($mode, ['web-session', 'api-session'], true)) {
+        $tokens = app(\Modules\Foundation\Authentication\Services\TokenService::class);
+        $token = null;
+        if ($mode === 'web-session') {
+            $store = app('session')->driver();
+            $store->start();
+            $store->put('auth_epoch', (int) $actor->auth_epoch);
+            $store->put('current_property_id', $config['property_id']);
+            $store->put('active_company_id', $config['company_id']);
+            $store->put('active_property_id', $config['property_id']);
+            request()->setLaravelSession($store);
+            $tokens->recordWebSession($actor, $config['property_id'], $store->getId(), 'isolated-c2-web');
+            $credential = DB::table('user_sessions')->where('user_id', $actor->id)->where('channel', 'web')->sole();
+        } else {
+            $secret = $tokens->createForPasswordAuthentication($actor, $config['property_id'], 'isolated-c2-api');
+            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($secret);
+            unset($secret);
+            if (! $token) {
+                throw new RuntimeException('Isolated API credential not found.');
+            }
+            $actor->withAccessToken($token);
+            $credential = DB::table('user_sessions')->where('user_id', $actor->id)->where('token_id', $token->id)->sole();
+        }
+        if (! app(\Modules\Foundation\Authentication\Services\AuthenticatedSecurityService::class)->valid($actor, request(), $token)) {
+            throw new RuntimeException('Isolated credential not valid before Property gate.');
+        }
+    }
     DB::statement("SET lock_timeout TO '40s'");
     $pgPid = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
     $result['pg_pid'] = $pgPid;
@@ -68,7 +97,8 @@ try {
             $wait($config['continue']);
         });
     }
-    $write($config['ready'], ['php_pid' => getmypid(), 'pg_pid' => $pgPid]);
+    $write($config['ready'], ['php_pid' => getmypid(), 'pg_pid' => $pgPid,
+        'credential_id' => $credential?->id, 'credential_valid_before_gate' => $credential !== null]);
     $wait($config['go']);
     $pms = app(\Modules\Operations\PMS\Services\ReservationService::class);
     $pmsBlocks = app(\Modules\Operations\PMS\Services\RoomBlockService::class);

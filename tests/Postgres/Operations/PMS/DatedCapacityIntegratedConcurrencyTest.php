@@ -102,6 +102,7 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
                 ['pms-reservation-delete', 'epoch'], ['pms-reservation-create', 'epoch'],
                 ['pms-reservation-cancel', 'epoch'], ['pms-no-show', 'epoch'],
                 ['pms-guest-link', 'epoch'], ['pms-guest-unlink', 'epoch'],
+                ['pms-block-amend', 'web-session'], ['pms-confirm', 'api-session'],
             ] as [$action, $mode]) {
                 $property = $this->createProperty($this->createCompany());
                 $actor = $this->createPropertyAdmin($property);
@@ -295,7 +296,7 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
         $beforeAudit = $audit();
         $parentPid = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
         $config = ['database' => $database, 'property_id' => $property, 'company_id' => $company,
-            'room_id' => $room, 'pms_block_id' => $block, 'actor_id' => $actor, 'action' => $action, 'hold' => true,
+            'room_id' => $room, 'pms_block_id' => $block, 'actor_id' => $actor, 'action' => $action, 'hold' => true, 'revocation' => $mode,
             'ready' => $prefix.'-ready.json', 'go' => $prefix.'-go', 'gated' => $prefix.'-gated.json',
             'continue' => $prefix.'-continue', 'result' => $prefix.'-result.json'] + $fixture;
         $file = $prefix.'-config.json';
@@ -315,6 +316,22 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
             $this->assertSame($before, $this->snapshot($property));
             if ($mode === 'membership') {
                 $this->assertSame(1, DB::table('property_user')->where('user_id', $actor)->where('property_id', $property)->update(['status' => 'inactive']));
+            } elseif (in_array($mode, ['web-session', 'api-session'], true)) {
+                // Same epoch and membership; remove only the isolated credential evidence,
+                // not the actor or the role. This is a fixture mutation, not a revokeOne writer race.
+                $this->assertTrue($ready['credential_valid_before_gate']);
+                $credential = DB::table('user_sessions')->where('id', $ready['credential_id'])
+                    ->where('user_id', $actor)->where('property_id', $property)->sole();
+                $this->assertSame($mode === 'web-session' ? 'web' : 'api', $credential->channel);
+                $oldEpoch = (int) DB::table('users')->where('id', $actor)->value('auth_epoch');
+                $this->assertSame($oldEpoch, (int) $credential->auth_epoch);
+                $this->assertSame(1, DB::table('user_sessions')->where('id', $credential->id)->delete());
+                $this->assertSame($oldEpoch, (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+                $this->assertSame('active', DB::table('property_user')->where('user_id', $actor)
+                    ->where('property_id', $property)->value('status'));
+                if ($mode === 'api-session') {
+                    $this->assertTrue(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
+                }
             } else {
                 $target = \Modules\Foundation\User\Models\User::query()->findOrFail($actor);
                 $oldEpoch = (int) $target->auth_epoch;
@@ -335,7 +352,8 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
             $this->assertSame($beforeAudit, $audit());
             $disposition = 'DENIED_AFTER_GATE';
             return ['action' => $action, 'revocation' => $mode, 'worker_pid' => $ready['pg_pid'], 'fixture_parent_pid' => $parentPid,
-                'actual_property_gate' => $gate['sql'], 'outcome' => $disposition, 'http_status' => $result['http_status'] ?? null];
+                'actual_property_gate' => $gate['sql'], 'outcome' => $disposition, 'http_status' => $result['http_status'] ?? null,
+                'credential_valid_before_gate' => $ready['credential_valid_before_gate'] ?? false];
         } finally {
             touch($config['continue']);
             if (proc_get_status($process)['running']) {
