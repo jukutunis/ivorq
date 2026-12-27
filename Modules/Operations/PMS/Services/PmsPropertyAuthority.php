@@ -95,8 +95,24 @@ class PmsPropertyAuthority
             }
             abort_unless($session->lock($lock)->first(), 403);
 
-            // A security writer may have committed while the session lock was
-            // waiting. Recheck current membership, permission, and credential.
+            if ($token instanceof PersonalAccessToken) {
+                // A cached Sanctum model and surviving session do not prove
+                // that its token still exists. Take the actual token row only
+                // AFTER the session, matching revokeOne's order. The row stays
+                // locked for the remainder of this domain transaction.
+                $persisted = PersonalAccessToken::query()->whereKey($token->id)
+                    ->where('tokenable_type', $actor->getMorphClass())
+                    ->where('tokenable_id', $actor->id)
+                    ->where('property_id', $propertyId)
+                    ->where('auth_epoch', (int) $actor->auth_epoch)
+                    ->lock($lock)->first();
+                abort_unless($persisted && is_string($token->token) && is_string($persisted->token)
+                    && hash_equals($persisted->token, $token->token), 403);
+                $token = $persisted;
+            }
+
+            // A security writer may have committed while the session or token
+            // lock was waiting. Recheck current authority and credential.
             $fresh = $this->assertSameAuthority($actor, $propertyId, $permission);
             abort_unless(app(AuthenticatedSecurityService::class)->valid($fresh, $request, $token), 403);
         }

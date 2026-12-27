@@ -13,17 +13,17 @@ use Shared\Services\CurrentPropertyService;
 use Tests\Feature\Operations\Concerns\CreatesPmsData;
 use Tests\PostgresTestCase;
 
-/** Diagnostic of actual remaining writer ordering on the accepted F4 baseline, not acceptance of stale authority. */
+/** Regression of actual remaining writer ordering following the bounded F6 correction. */
 class PmsRemainingWriterDiagnosticTest extends PostgresTestCase
 {
     use CreatesPmsData;
 
-    public function test_actual_remaining_writers_against_pms_mutation(): void
+    public function test_actual_remaining_writers_serialize_against_pms_mutation(): void
     {
         $base = config('database.connections.pgsql');
         $this->assertSame('ivorq_testing', $base['database']);
         $this->assertContains($base['host'], ['127.0.0.1', 'localhost']);
-        $database = 'ivorq_d04_f5_proof_'.strtolower(Str::random(10));
+        $database = 'ivorq_d04_f6_proof_'.strtolower(Str::random(10));
         $dir = sys_get_temp_dir().'/'.$database;
         $this->assertTrue(mkdir($dir, 0700));
         $admin = new PDO('pgsql:host='.$base['host'].';port='.$base['port'].';dbname=postgres',
@@ -41,12 +41,12 @@ class PmsRemainingWriterDiagnosticTest extends PostgresTestCase
                     $this->actingAs($actor);
                     app(CurrentPropertyService::class)->setId($property->id);
                     setPermissionsTeamId($property->id);
-                    $room = app(RoomRepository::class)->create(['property_id' => $property->id, 'room_number' => 'F5', 'room_type' => 'standard']);
+                    $room = app(RoomRepository::class)->create(['property_id' => $property->id, 'room_number' => 'F6', 'room_type' => 'standard']);
                     $block = app(RoomBlockService::class)->create([
                         'room_id' => $room->id, 'block_type' => 'out_of_order',
                         'start_at' => CarbonImmutable::now('UTC')->addDays(2)->format('Y-m-d H:i:s'),
                         'end_at' => CarbonImmutable::now('UTC')->addDays(3)->format('Y-m-d H:i:s'),
-                        'notes' => 'Before F5',
+                        'notes' => 'Before F6',
                     ]);
                     $adminId = $actor->id;
                     $customRoleId = null;
@@ -65,6 +65,7 @@ class PmsRemainingWriterDiagnosticTest extends PostgresTestCase
                     $proof[] = $this->race($database, $dir, $property->id, $property->company_id, $actor->id, $block->id, $mode, $channel, $first, $adminId, $customRoleId);
                 }
             }
+            $proof[] = $this->permissionCacheCommitProbe();
             $out = getenv('IVORQ_D04_C1_PROOF_OUTPUT');
             if (is_string($out) && $out !== '') {
                 file_put_contents($out, json_encode($proof, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
@@ -122,42 +123,59 @@ class PmsRemainingWriterDiagnosticTest extends PostgresTestCase
                 $this->assertStringContainsString('from "room_blocks"', strtolower($gate['sql']));
                 $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
                 touch($c['revoker']['go']);
-                if ($mode === 'logout') {
-                    $wait = $this->blocking($ready['revoker']['pg_pid'], $ready['pms']['pg_pid']);
-                    $this->assertStringContainsString('delete from "user_sessions"', strtolower($wait->query));
-                    $this->assertFileDoesNotExist($c['revoker']['result']);
-                    // Actual API logout is not atomic: token delete is committed
-                    // before the session delete waits on the PMS-held row.
-                    $this->assertFalse(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
-                    $this->assertTrue(DB::table('user_sessions')->where('id', $credential->id)->exists());
-                    $disposition = 'TOKEN_DELETE_COMMITTED_SESSION_DELETE_WAITS';
+                $wait = $this->blocking($ready['revoker']['pg_pid'], $ready['pms']['pg_pid']);
+                $this->assertStringContainsString(
+                    $permissionWriter ? 'from "properties"' : 'delete from "personal_access_tokens"',
+                    strtolower($wait->query),
+                );
+                if ($permissionWriter) {
+                    $this->assertStringContainsString('for no key update', strtolower($wait->query));
+                    $this->assertTrue(DB::table('role_has_permissions')->where('role_id', $customRoleId)->exists());
                 } else {
-                    $revoked = $this->awaitFile($c['revoker']['result']);
-                    $this->assertTrue($revoked['ok'], json_encode($revoked));
-                    $this->assertWriterEffect($mode, $credential, $customRoleId);
-                    $disposition = 'WRITER_COMMITTED_BEFORE_STALE_PMS_WRITE';
+                    $this->assertTrue(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
                 }
+                $this->assertTrue(DB::table('user_sessions')->where('id', $credential->id)->exists());
+                $this->assertFileDoesNotExist($c['revoker']['result']);
                 $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
                 $this->assertSame($auditBefore, DB::table('audit_logs')->where('property_id', $property)->where('event', 'like', 'pms\_%')->count());
+                $disposition = 'PMS_FIRST_WRITER_WAITS_ON_ACTUAL_GATE';
                 touch($c['pms']['continue']);
+            } elseif ($permissionWriter) {
+                touch($c['revoker']['go']);
+                $gate = $this->awaitFile($c['revoker']['held']);
+                $this->assertSame($ready['revoker']['pg_pid'], $gate['pg_pid']);
+                $this->assertGreaterThan(0, $gate['transaction_level']);
+                $this->assertStringContainsString('from "properties"', strtolower($gate['sql']));
+                $this->assertStringContainsString('for no key update', strtolower($gate['sql']));
+                touch($c['pms']['go']);
+                $wait = $this->blocking($ready['pms']['pg_pid'], $ready['revoker']['pg_pid']);
+                $this->assertStringContainsString('from "properties"', strtolower($wait->query));
+                $this->assertStringContainsString('for no key update', strtolower($wait->query));
+                $this->assertFileDoesNotExist($c['pms']['result']);
+                $this->assertTrue(DB::table('role_has_permissions')->where('role_id', $customRoleId)->exists());
+                $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
+                $this->assertSame($auditBefore, DB::table('audit_logs')->where('property_id', $property)->where('event', 'like', 'pms\_%')->count());
+                touch($c['revoker']['continue']);
+                $disposition = 'ROLE_WRITER_FIRST_PMS_WAITS_THEN_DENIED';
             } else {
-                // Both real credentials were successfully validated before the
-                // writer commits. Start PMS with its originally cached identity.
+                // Actual token-only and ordinary API logout services are
+                // autocommit writers. Revoke after real credential validation,
+                // before starting the cached request's PMS command.
                 touch($c['revoker']['go']);
                 $revoked = $this->awaitFile($c['revoker']['result']);
                 $this->assertTrue($revoked['ok'], json_encode($revoked));
                 $this->assertWriterEffect($mode, $credential, $customRoleId);
                 $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
                 touch($c['pms']['go']);
-                $disposition = $mode === 'token' ? 'TOKEN_REVOKED_CACHED_CREDENTIAL_ACCEPTED' : 'WRITER_COMMITTED_BEFORE_PMS_DENIED';
+                $disposition = 'TOKEN_WRITER_COMMITTED_BEFORE_PMS_DENIED';
             }
             $pms = $this->awaitFile($c['pms']['result']);
             $revoked = $this->awaitFile($c['revoker']['result']);
             $this->assertTrue($revoked['ok'], json_encode($revoked));
-            $accepted = $first === 'pms' || $mode === 'token';
+            $accepted = $first === 'pms';
             $this->assertSame($accepted, $pms['ok'], json_encode($pms));
             if ($accepted) {
-                $this->assertSame('F5 fixture amended', DB::table('room_blocks')->where('id', $block)->value('notes'));
+                $this->assertSame('F6 fixture amended', DB::table('room_blocks')->where('id', $block)->value('notes'));
             } else {
                 $this->assertSame(403, $pms['http_status'] ?? null);
                 $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
@@ -184,6 +202,41 @@ class PmsRemainingWriterDiagnosticTest extends PostgresTestCase
                 }
             }
         }
+    }
+
+    /** DB-owned outer commit must invalidate a cache refilled after the inner mutation. */
+    private function permissionCacheCommitProbe(): array
+    {
+        $property = $this->createProperty($this->createCompany());
+        $admin = $this->createPropertyAdmin($property);
+        $this->actingAs($admin);
+        app(CurrentPropertyService::class)->setId($property->id);
+        setPermissionsTeamId($property->id);
+        $roles = app(\Modules\Foundation\Authorization\Services\RoleService::class);
+        $registrar = app(\Spatie\Permission\PermissionRegistrar::class);
+        $cache = $registrar->getCacheRepository();
+        $key = $registrar->cacheKey;
+        foreach (['sync', 'delete'] as $mode) {
+            $role = $roles->create('fixture-cache-commit-'.$mode, $property->id);
+            $role->syncPermissions(['pms.room-block.edit']);
+            $this->assertSame(0, DB::transactionLevel());
+            DB::transaction(function () use ($roles, $role, $property, $mode, $cache, $key): void {
+                if ($mode === 'sync') {
+                    $this->assertCount(0, $roles->syncPermissionsForProperty($role->id, $property->id, [])->permissions);
+                } else {
+                    $this->assertTrue($roles->deleteForProperty($role->id, $property->id));
+                }
+                // Synthetic sentinel represents a shared cache refill before
+                // the outer commit, after Spatie's immediate invalidation.
+                $cache->put($key, ['precommit-fixture' => true], 60);
+                $this->assertSame(['precommit-fixture' => true], $cache->get($key));
+                $this->assertSame(1, DB::transactionLevel());
+            });
+            $this->assertFalse($cache->has($key));
+            $this->assertSame(0, DB::transactionLevel());
+            $this->assertFalse(DB::table('role_has_permissions')->where('role_id', $role->id)->exists());
+        }
+        return ['mode' => 'generic_role_cache', 'disposition' => 'SYNC_AND_DELETE_CACHE_REFILL_INVALIDATED_AFTER_OUTER_COMMIT'];
     }
 
     private function assertWriterEffect(string $mode, object $credential, ?string $roleId): void
