@@ -59,6 +59,11 @@ class CapacityPeriodEvidenceFoundationTest extends PostgresTestCase
                 'effective_date' => $v['effective_date'], 'zone_name' => $v['zone'],
                 'local_anchor' => $w->start->localAnchor, 'approval_ref' => $v['approval_ref'],
                 'version_digest' => $w->start->versionDigest];
+            foreach (['infinity', '-infinity', '10000-01-01', '0001-01-01 BC'] as $invalidDate) {
+                $this->reject(fn () => DB::table(self::TABLES[0])->insert(array_replace($version, ['effective_date' => $invalidDate])), '23514');
+            }
+            $this->reject(fn () => DB::table(self::TABLES[0])->insert(array_replace($version, ['recorded_at' => 'infinity'])), '23514');
+            $this->reject(fn () => DB::table(self::TABLES[0])->insert(array_replace($version, ['local_anchor' => '00:00:00.5'])), '23514');
             DB::table(self::TABLES[0])->insert($version);
             $this->reject(fn () => DB::table(self::TABLES[0])->insert(array_replace($version, ['id' => 'duplicate'])), '23505');
             $coverage = $provenance + ['property_id' => $property, 'id' => $v['coverage_id'],
@@ -69,6 +74,8 @@ class CapacityPeriodEvidenceFoundationTest extends PostgresTestCase
                 'approval_ref' => $v['coverage_approval_ref']];
             $this->reject(fn () => DB::table(self::TABLES[1])->insert(array_replace($coverage, ['property_id' => $foreign])), '23503');
             $this->reject(fn () => DB::table(self::TABLES[1])->insert(array_replace($coverage, ['last_boundary_date' => '2026-03-08'])), '23514');
+            $this->reject(fn () => DB::table(self::TABLES[1])->insert(array_replace($coverage, ['last_boundary_date' => 'infinity'])), '23514');
+            $this->reject(fn () => DB::table(self::TABLES[1])->insert(array_replace($coverage, ['last_boundary_date' => '10000-01-01'])), '23514');
             DB::table(self::TABLES[1])->insert($coverage);
 
             foreach ([$w->start, $w->end, $w2->end] as $b) {
@@ -81,6 +88,9 @@ class CapacityPeriodEvidenceFoundationTest extends PostgresTestCase
                 $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['property_id' => $foreign])), '23503');
                 $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['offset_seconds' => $b->offsetSeconds + 1])), '23514');
                 $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['coverage_digest' => str_repeat('a', 64)])), '23503');
+                $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['utc_instant' => 'infinity'])), '23514');
+                $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['utc_instant' => str_replace('Z', '.5Z', $b->utc)])), '23514');
+                $this->reject(fn () => DB::table(self::TABLES[2])->insert(array_replace($boundary, ['date_label' => '10000-01-01'])), '23514');
                 DB::table(self::TABLES[2])->insert($boundary);
                 $this->reject(fn () => DB::table(self::TABLES[2])->insert($boundary), '23505');
             }
@@ -95,6 +105,8 @@ class CapacityPeriodEvidenceFoundationTest extends PostgresTestCase
                 $this->reject(fn () => DB::table(self::TABLES[3])->insert(array_replace($record, ['start_coverage_last' => $record['night_date']])), '23514');
                 $this->reject(fn () => DB::table(self::TABLES[3])->insert(array_replace($record, ['start_coverage_last' => '2026-03-11'])), '23503');
                 $this->reject(fn () => DB::table(self::TABLES[3])->insert(array_replace($record, ['end_boundary_digest' => str_repeat('b', 64)])), '23503');
+                $this->reject(fn () => DB::table(self::TABLES[3])->insert(array_replace($record, ['end_utc' => 'infinity'])), '23514');
+                $this->reject(fn () => DB::table(self::TABLES[3])->insert(array_replace($record, ['end_date' => 'infinity'])), '23514');
                 DB::table(self::TABLES[3])->insert($record);
             }
             $this->assertSame(3, DB::table(self::TABLES[2])->count());
