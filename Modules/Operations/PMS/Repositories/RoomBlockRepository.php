@@ -50,17 +50,12 @@ class RoomBlockRepository
 
     public function create(array $data): RoomBlock
     {
-        abort_unless(($data['property_id'] ?? null) === $this->propertyId(), 403);
-
-        return RoomBlock::create($data)->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function update(string $id, array $data): RoomBlock
     {
-        $block = $this->find($id);
-        $block->update($data);
-
-        return $block->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function delete(string $id): never
@@ -117,9 +112,6 @@ class RoomBlockRepository
 
     public function expireOverdue(): int
     {
-        return RoomBlock::where('property_id', $this->propertyId())->where('status', RoomBlockStatusEnum::Active)
-            ->whereNotNull('end_at')
-            ->where('end_at', '<=', now())
-            ->update(['status' => RoomBlockStatusEnum::Expired]);
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 }

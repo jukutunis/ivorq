@@ -93,7 +93,16 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
                 }
             }
             $revocations = [];
-            foreach (['eng-block', 'hk-type', 'pms-block-amend'] as $action) {
+            foreach ([
+                ['eng-block', 'membership'], ['hk-type', 'membership'],
+                ['pms-block-amend', 'membership'], ['pms-block-amend', 'epoch'],
+                ['pms-block-create', 'epoch'], ['pms-block-release', 'epoch'],
+                ['pms-block-expire', 'epoch'], ['pms-block-expire-overdue', 'epoch'],
+                ['pms-confirm', 'epoch'], ['pms-reservation-update', 'epoch'],
+                ['pms-reservation-delete', 'epoch'], ['pms-reservation-create', 'epoch'],
+                ['pms-reservation-cancel', 'epoch'], ['pms-no-show', 'epoch'],
+                ['pms-guest-link', 'epoch'], ['pms-guest-unlink', 'epoch'],
+            ] as [$action, $mode]) {
                 $property = $this->createProperty($this->createCompany());
                 $actor = $this->createPropertyAdmin($property);
                 $this->actingAs($actor);
@@ -107,7 +116,24 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
                     'start_at' => CarbonImmutable::now('UTC')->addDays(2)->format('Y-m-d H:i:s'),
                     'end_at' => CarbonImmutable::now('UTC')->addDays(4)->format('Y-m-d H:i:s'),
                 ])->id;
-                $revocations[] = $this->revocationProbe($database, $dir, $property->id, $property->company_id, $room, $pmsBlock, $actor->id, $action);
+                $guest = $this->makePmsGuest($property);
+                $other = $this->makePmsGuest($property);
+                $from = CarbonImmutable::now('UTC')->addDays(6)->startOfDay();
+                $until = $from->addDays(2);
+                $reservation = app(ReservationService::class)->create([
+                    'primary_guest_id' => $guest->id, 'arrival_date' => $from->toDateString(),
+                    'departure_date' => $until->toDateString(), 'reserved_room_type' => 'standard',
+                ]);
+                if ($action === 'pms-no-show') {
+                    app(ReservationService::class)->confirm($reservation->id);
+                }
+                if ($action === 'pms-guest-unlink') {
+                    app(\Modules\Operations\PMS\Services\GuestService::class)->addAccompanyingGuest($reservation->id, $other->id);
+                }
+                $revocations[] = $this->revocationProbe($database, $dir, $property->id, $property->company_id, $room, $pmsBlock, $actor->id, $action, $mode, [
+                    'reservation_id' => $reservation->id, 'primary_guest_id' => $guest->id, 'other_guest_id' => $other->id,
+                    'date_from' => $from->toDateString(), 'date_until' => $until->toDateString(),
+                ]);
             }
             fwrite(STDOUT, "\nD04-C1 membership-revocation characterization: ".json_encode($revocations, JSON_THROW_ON_ERROR)."\n");
             fwrite(STDOUT, "\nD04-C1 real PostgreSQL races: ".json_encode($proofs, JSON_THROW_ON_ERROR)."\n");
@@ -259,16 +285,19 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
             }
         }
     }
-    /** Fixture-only membership change after the actual owner gate; not a security-writer proof. */
-    private function revocationProbe(string $database, string $dir, string $property, string $company, string $room, string $block, string $actor, string $action): array
+    /** Fixture membership change or real logout-all epoch revocation after the actual Property gate. */
+    private function revocationProbe(string $database, string $dir, string $property, string $company, string $room, string $block, string $actor, string $action, string $mode, array $fixture): array
     {
-        $prefix = $dir.'/revoked-'.$action;
+        $prefix = $dir.'/revoked-'.$action.'-'.$mode;
         $before = $this->snapshot($property);
+        $audit = fn () => DB::table('audit_logs')->where('property_id', $property)
+            ->where('event', 'like', 'pms\_%')->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();
+        $beforeAudit = $audit();
         $parentPid = (int) DB::selectOne('SELECT pg_backend_pid() AS pid')->pid;
         $config = ['database' => $database, 'property_id' => $property, 'company_id' => $company,
             'room_id' => $room, 'pms_block_id' => $block, 'actor_id' => $actor, 'action' => $action, 'hold' => true,
             'ready' => $prefix.'-ready.json', 'go' => $prefix.'-go', 'gated' => $prefix.'-gated.json',
-            'continue' => $prefix.'-continue', 'result' => $prefix.'-result.json'];
+            'continue' => $prefix.'-continue', 'result' => $prefix.'-result.json'] + $fixture;
         $file = $prefix.'-config.json';
         file_put_contents($file, json_encode($config, JSON_THROW_ON_ERROR));
         $process = proc_open([PHP_BINARY, __DIR__.'/Support/DatedCapacityIntegratedWorker.php', $file], [
@@ -284,25 +313,28 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
             $this->assertSame($ready['pg_pid'], $gate['pg_pid']);
             $this->assertGreaterThan(0, $gate['transaction_level']);
             $this->assertSame($before, $this->snapshot($property));
-            $this->assertSame(1, DB::table('property_user')->where('user_id', $actor)->where('property_id', $property)->update(['status' => 'inactive']));
+            if ($mode === 'membership') {
+                $this->assertSame(1, DB::table('property_user')->where('user_id', $actor)->where('property_id', $property)->update(['status' => 'inactive']));
+            } else {
+                $target = \Modules\Foundation\User\Models\User::query()->findOrFail($actor);
+                $oldEpoch = (int) $target->auth_epoch;
+                // Ordinary-user logout-all has no owner-activation Property binding;
+                // use the real AuthService, not synthetic audit context that would
+                // take an unrelated FK lock on the held Property.
+                app(\Modules\Foundation\Authentication\Services\AuthService::class)->logoutAllDevices($target);
+                $this->assertSame($oldEpoch + 1, (int) $target->fresh()->auth_epoch);
+                $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $actor)
+                    ->where('event_type', 'SESSIONS_REVOKED')->where('reason_code', 'LOGOUT_ALL')->count());
+            }
             touch($config['continue']);
             $result = $this->awaitFile($config['result']);
             $after = $this->snapshot($property);
-            if ($action !== 'pms-block-amend' || ! $result['ok']) {
-                $this->assertFalse($result['ok']);
-                $this->assertSame(403, $result['http_status'] ?? null);
-                $this->assertSame($before, $after);
-                $disposition = 'DENIED_AFTER_GATE';
-            } else {
-                // Characterization, explicitly not a permission acceptance criterion.
-                // A later correction may deny this command; do not pin the known gap.
-                $this->assertSame('Fixture amendment', $after['pms_blocks'][0]['notes']);
-                $this->assertSame($before['hk_changes'], $after['hk_changes']);
-                $this->assertSame($before['engineering_changes'], $after['engineering_changes']);
-                $this->assertSame($before['external_counts'], $after['external_counts']);
-                $disposition = 'BLOCKER_POST_GATE_AUTHORITY_NOT_RECHECKED';
-            }
-            return ['action' => $action, 'worker_pid' => $ready['pg_pid'], 'fixture_parent_pid' => $parentPid,
+            $this->assertFalse($result['ok'], $action.' '.$mode.' accepted after revocation');
+            $this->assertSame(403, $result['http_status'] ?? null);
+            $this->assertSame($before, $after);
+            $this->assertSame($beforeAudit, $audit());
+            $disposition = 'DENIED_AFTER_GATE';
+            return ['action' => $action, 'revocation' => $mode, 'worker_pid' => $ready['pg_pid'], 'fixture_parent_pid' => $parentPid,
                 'actual_property_gate' => $gate['sql'], 'outcome' => $disposition, 'http_status' => $result['http_status'] ?? null];
         } finally {
             touch($config['continue']);
@@ -318,7 +350,8 @@ class DatedCapacityIntegratedConcurrencyTest extends PostgresTestCase
         $tables = ['rooms' => 'rooms', 'reservations' => 'reservations', 'pms_blocks' => 'room_blocks',
             'engineering_blocks' => 'engineering_room_availability_blocks', 'engineering_changes' => 'engineering_availability_changes',
             'hk_changes' => 'housekeeping_catalog_changes', 'hk_certs' => 'housekeeping_catalog_certifications',
-            'eng_certs' => 'engineering_availability_certifications'];
+            'eng_certs' => 'engineering_availability_certifications', 'guests' => 'guests',
+            'guest_links' => 'reservation_guests'];
         $result = [];
         foreach ($tables as $key => $table) {
             $result[$key] = DB::table($table)->where('property_id', $property)

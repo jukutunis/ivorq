@@ -36,18 +36,18 @@ class RoomBlockService
 
     public function create(array $data): RoomBlock
     {
-        [, $propertyId] = $this->authority->require('pms.room-block.create');
+        [$actor, $propertyId] = $this->authority->require('pms.room-block.create');
         abort_if(array_intersect(array_keys($data), ['property_id', 'status', 'released_at', 'released_by']) !== [], 422);
-        $block = DB::transaction(function () use ($data, $propertyId): RoomBlock {
-            $this->lockProperty($propertyId);
+        $block = DB::transaction(function () use ($data, $propertyId, $actor): RoomBlock {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.create');
             abort_unless(is_string($data['room_id'] ?? null), 422);
             $this->assertRoom($propertyId, $data['room_id']);
             $data = $this->input->roomBlock($data, true);
             $this->assertNoOverlap($data['room_id'], $data['start_at'], $data['end_at'] ?? null);
 
-            return $this->roomBlockRepository->create($data + [
+            return RoomBlock::create($data + [
                 'property_id' => $propertyId, 'status' => RoomBlockStatusEnum::Active->value,
-            ]);
+            ])->fresh();
         });
 
         event(new RoomBlockCreated($block));
@@ -57,10 +57,10 @@ class RoomBlockService
 
     public function update(string $id, array $data): RoomBlock
     {
-        [, $propertyId] = $this->authority->require('pms.room-block.edit');
+        [$actor, $propertyId] = $this->authority->require('pms.room-block.edit');
         abort_if(array_intersect(array_keys($data), ['property_id', 'status', 'released_at', 'released_by']) !== [], 422);
-        return DB::transaction(function () use ($id, $data, $propertyId): RoomBlock {
-            $this->lockProperty($propertyId);
+        return DB::transaction(function () use ($id, $data, $propertyId, $actor): RoomBlock {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
             $existing = $this->locked($id, $propertyId);
             if (array_key_exists('room_id', $data)) {
                 abort_unless(is_string($data['room_id']), 422);
@@ -91,10 +91,10 @@ class RoomBlockService
     public function delete(string $id): never
     {
         $this->authority->require('pms.room-block.view');
-        [, $propertyId] = $this->authority->require('pms.room-block.delete');
+        [$actor, $propertyId] = $this->authority->require('pms.room-block.delete');
 
-        DB::transaction(function () use ($id, $propertyId): never {
-            $this->lockProperty($propertyId);
+        DB::transaction(function () use ($id, $propertyId, $actor): never {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.delete');
             // Revalidate current authority after waiting for the Property gate.
             $this->authority->require('pms.room-block.view');
             [, $currentPropertyId] = $this->authority->require('pms.room-block.delete');
@@ -109,7 +109,7 @@ class RoomBlockService
     {
         [$actor, $propertyId] = $this->authority->require('pms.room-block.edit');
         $block = DB::transaction(function () use ($id, $propertyId, $actor): RoomBlock {
-            $this->lockProperty($propertyId);
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
             $block = $this->locked($id, $propertyId);
             $this->assertTransition($block, RoomBlockStatusEnum::Released);
             $block->update([
@@ -128,10 +128,10 @@ class RoomBlockService
 
     public function expire(string $id): RoomBlock
     {
-        [, $propertyId] = $this->authority->require('pms.room-block.edit');
+        [$actor, $propertyId] = $this->authority->require('pms.room-block.edit');
 
-        return DB::transaction(function () use ($id, $propertyId): RoomBlock {
-            $this->lockProperty($propertyId);
+        return DB::transaction(function () use ($id, $propertyId, $actor): RoomBlock {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
             $block = $this->locked($id, $propertyId);
             $this->assertTransition($block, RoomBlockStatusEnum::Expired);
             $block->update(['status' => RoomBlockStatusEnum::Expired]);
@@ -153,18 +153,15 @@ class RoomBlockService
 
     public function expireOverdue(): int
     {
-        [, $propertyId] = $this->authority->require('pms.room-block.edit');
+        [$actor, $propertyId] = $this->authority->require('pms.room-block.edit');
 
-        return DB::transaction(function () use ($propertyId): int {
-            $this->lockProperty($propertyId);
+        return DB::transaction(function () use ($propertyId, $actor): int {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.room-block.edit');
 
-            return $this->roomBlockRepository->expireOverdue();
+            return RoomBlock::query()->where('property_id', $propertyId)->where('status', RoomBlockStatusEnum::Active)
+                ->whereNotNull('end_at')->where('end_at', '<=', now())
+                ->update(['status' => RoomBlockStatusEnum::Expired]);
         });
-    }
-
-    private function lockProperty(string $propertyId): void
-    {
-        abort_unless(DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first(), 403);
     }
 
     private function locked(string $id, string $propertyId): RoomBlock

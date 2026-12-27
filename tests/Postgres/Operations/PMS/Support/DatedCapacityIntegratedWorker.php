@@ -87,6 +87,40 @@ try {
         case 'pms-block-amend':
             $result['pms_block_id'] = $pmsBlocks->update($config['pms_block_id'], ['notes' => 'Fixture amendment'])->id;
             break;
+        case 'pms-block-release':
+            $result['pms_block_id'] = $pmsBlocks->release($config['pms_block_id'])->id;
+            break;
+        case 'pms-block-expire':
+            $result['pms_block_id'] = $pmsBlocks->expire($config['pms_block_id'])->id;
+            break;
+        case 'pms-block-expire-overdue':
+            $result['expired'] = $pmsBlocks->expireOverdue();
+            break;
+        case 'pms-reservation-create':
+            $result['reservation_id'] = $pms->create([
+                'primary_guest_id' => $config['primary_guest_id'],
+                'arrival_date' => $config['date_from'], 'departure_date' => $config['date_until'],
+                'reserved_room_type' => 'standard',
+            ])->id;
+            break;
+        case 'pms-reservation-update':
+            $result['reservation_id'] = $pms->update($config['reservation_id'], ['remarks' => 'Revoked'])->id;
+            break;
+        case 'pms-reservation-delete':
+            $result['deleted'] = $pms->delete($config['reservation_id']);
+            break;
+        case 'pms-reservation-cancel':
+            $result['reservation_id'] = $pms->cancel($config['reservation_id'])->id;
+            break;
+        case 'pms-no-show':
+            $result['reservation_id'] = $pms->noShow($config['reservation_id'])->id;
+            break;
+        case 'pms-guest-link':
+            app(\Modules\Operations\PMS\Services\GuestService::class)->addAccompanyingGuest($config['reservation_id'], $config['other_guest_id']);
+            break;
+        case 'pms-guest-unlink':
+            app(\Modules\Operations\PMS\Services\GuestService::class)->removeAccompanyingGuest($config['reservation_id'], $config['other_guest_id']);
+            break;
         case 'pms-block-delete':
             $pmsBlocks->delete($config['pms_block_id']);
             break;

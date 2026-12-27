@@ -51,22 +51,17 @@ class GuestRepository
 
     public function create(array $data): Guest
     {
-        abort_unless(($data['property_id'] ?? null) === $this->propertyId(), 403);
-
-        return Guest::create($data)->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function update(string $id, array $data): Guest
     {
-        $guest = $this->find($id);
-        $guest->update($data);
-
-        return $guest->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function delete(string $id): bool
     {
-        return $this->find($id)->delete();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function findByCode(string $code): ?Guest

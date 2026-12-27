@@ -3,6 +3,8 @@
 namespace Modules\Operations\PMS\Services;
 
 use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\PersonalAccessToken;
+use Modules\Foundation\Authentication\Services\AuthenticatedSecurityService;
 use Modules\Foundation\User\Models\User;
 use Shared\Services\CurrentPropertyService;
 use Spatie\Permission\PermissionRegistrar;
@@ -51,11 +53,30 @@ class PmsPropertyAuthority
         abort_unless($valid, 403);
 
         $freshActor = User::query()->whereKey($actor->id)->where('is_active', true)->first();
-        abort_unless($freshActor, 403);
+        abort_unless($freshActor && (int) $freshActor->auth_epoch === (int) $actor->auth_epoch, 403);
         abort_unless($this->hasPermission($freshActor, $propertyId, $permission), 403);
         $this->currentProperty->setPropertyId($propertyId);
 
         return [$freshActor, $propertyId];
+    }
+
+    /** Revalidate the same actor, epoch, membership and permission after the Property lock. */
+    public function lockForMutation(User $actor, string $propertyId, string $permission): void
+    {
+        abort_unless(DB::transactionLevel() > 0, 409);
+        abort_unless(DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first(), 403);
+        [$fresh, $current] = $this->require($permission);
+        abort_unless($current === $propertyId && $fresh->id === $actor->id
+            && (int) $fresh->auth_epoch === (int) $actor->auth_epoch, 403);
+
+        // Revalidate real web/API credential evidence as well as the cached actor.
+        // Explicit internal service calls have no routed request or auth session.
+        $request = request();
+        $token = auth()->user()?->currentAccessToken();
+        if ($request->route() !== null || $token instanceof PersonalAccessToken
+            || ($request->hasSession() && $request->session()->has('auth_epoch'))) {
+            abort_unless(app(AuthenticatedSecurityService::class)->valid($fresh, $request, $token), 403);
+        }
     }
 
     public function hasPermission(User $actor, string $propertyId, string $permission): bool

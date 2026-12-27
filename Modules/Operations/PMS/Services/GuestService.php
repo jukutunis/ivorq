@@ -49,7 +49,7 @@ class GuestService
         }
 
         return DB::transaction(function () use ($actor, $propertyId, $data) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.guest.create');
             $max = Guest::query()->withTrashed()->where('property_id', $propertyId)
                 ->pluck('guest_code')->reduce(function (int $max, string $code): int {
                     return preg_match('/^GST-(\d+)$/', $code, $matches)
@@ -71,6 +71,7 @@ class GuestService
         $data = $this->input->guest($this->allowed($data), false);
 
         return DB::transaction(function () use ($id, $data, $actor, $propertyId) {
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.guest.edit');
             $guest = Guest::query()->where('property_id', $propertyId)->lockForUpdate()->findOrFail($id);
             $guest->update($data);
             $this->audit('pms_guest_amended', $guest, $actor->id, ['fields' => array_keys($data)]);
@@ -84,7 +85,7 @@ class GuestService
         [$actor, $propertyId] = $this->authority->require('pms.guest.delete');
 
         return DB::transaction(function () use ($id, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.guest.delete');
             $guest = Guest::query()->where('property_id', $propertyId)->lockForUpdate()->findOrFail($id);
             $hasHistory = DB::table('reservations')->where('primary_guest_id', $id)->exists()
                 || DB::table('reservation_guests')->where('guest_id', $id)->exists()
@@ -106,7 +107,7 @@ class GuestService
     {
         [$actor, $propertyId] = $this->authority->require('pms.reservation.edit');
         DB::transaction(function () use ($actor, $propertyId, $reservationId, $guestId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = DB::table('reservations')->where('property_id', $propertyId)
                 ->where('id', $reservationId)->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($reservation, 404);
@@ -131,7 +132,7 @@ class GuestService
     {
         [$actor, $propertyId] = $this->authority->require('pms.reservation.edit');
         DB::transaction(function () use ($actor, $propertyId, $reservationId, $guestId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = DB::table('reservations')->where('property_id', $propertyId)
                 ->where('id', $reservationId)->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($reservation, 404);

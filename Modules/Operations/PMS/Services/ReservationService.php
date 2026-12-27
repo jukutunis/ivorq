@@ -78,7 +78,7 @@ class ReservationService
             unset($data['reservation_source']);
         }
         $reservation = DB::transaction(function () use ($actor, $propertyId, $data) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.create');
             $this->validateReferences($data, $propertyId);
             $max = Reservation::query()->withTrashed()->where('property_id', $propertyId)
                 ->pluck('reservation_number')->reduce(function (int $max, string $number): int {
@@ -106,7 +106,7 @@ class ReservationService
         $data = $this->input->reservation($this->allowed($data), false);
 
         return DB::transaction(function () use ($id, $data, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = $this->locked($id, $propertyId);
             $this->assertNoEvidence($reservation, $propertyId);
             abort_unless(in_array($reservation->status, [ReservationStatusEnum::Tentative,
@@ -147,7 +147,7 @@ class ReservationService
         [$actor, $propertyId] = $this->authority->require('pms.reservation.delete');
 
         return DB::transaction(function () use ($id, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.delete');
             $reservation = $this->locked($id, $propertyId);
             $this->assertNoEvidence($reservation, $propertyId);
             abort_unless($reservation->status === ReservationStatusEnum::Tentative, 409);
@@ -161,7 +161,7 @@ class ReservationService
     {
         [$actor, $propertyId] = $this->authority->require('pms.reservation.edit');
         $reservation = DB::transaction(function () use ($id, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = $this->locked($id, $propertyId);
             $this->transition($reservation, ReservationStatusEnum::Confirmed);
             $this->assertNoEvidence($reservation, $propertyId);
@@ -180,7 +180,7 @@ class ReservationService
     {
         [$actor, $propertyId] = $this->authority->require('pms.reservation.edit');
         $reservation = DB::transaction(function () use ($id, $reason, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = $this->locked($id, $propertyId);
             $this->transition($reservation, ReservationStatusEnum::Cancelled);
             $this->assertNoEvidence($reservation, $propertyId);
@@ -200,7 +200,7 @@ class ReservationService
         [$actor, $propertyId] = $this->authority->require('pms.reservation.edit');
 
         return DB::transaction(function () use ($id, $actor, $propertyId) {
-            DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first();
+            $this->authority->lockForMutation($actor, $propertyId, 'pms.reservation.edit');
             $reservation = $this->locked($id, $propertyId);
             $this->transition($reservation, ReservationStatusEnum::NoShow);
             $this->assertNoEvidence($reservation, $propertyId);

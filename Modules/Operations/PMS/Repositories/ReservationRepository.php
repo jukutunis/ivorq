@@ -63,22 +63,17 @@ class ReservationRepository
 
     public function create(array $data): Reservation
     {
-        abort_unless(($data['property_id'] ?? null) === $this->propertyId(), 403);
-
-        return Reservation::create($data)->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function update(string $id, array $data): Reservation
     {
-        $reservation = $this->find($id);
-        $reservation->update($data);
-
-        return $reservation->fresh();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     public function delete(string $id): bool
     {
-        return $this->find($id)->delete();
+        abort(409, 'Use the authorized PMS service for this mutation.');
     }
 
     // ── Specialised queries ──────────────────────────────────────────────────
