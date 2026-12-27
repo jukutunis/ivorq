@@ -18,8 +18,6 @@ import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 import StatusBadge, { BadgeStatus } from '../../../Components/Ivorq/primitives/StatusBadge';
 
-declare const route: any;
-
 interface GrniSource {
   receipt_number: string | null;
   supplier_name: string | null;
@@ -169,15 +167,15 @@ export default function GrniControlWorkspace({ queues, permissions }: Props) {
   const actionForm = useForm({});
   const rejectForm = useForm({ rejection_reason: '' });
 
-  const postAction = (name: string, parameters: Record<string, string>) => {
-    actionForm.post(route(name, parameters), {
+  const postAction = (path: string) => {
+    actionForm.post(path, {
       preserveScroll: true,
     });
   };
 
   const submitReject = (event: React.FormEvent, candidateId: string) => {
     event.preventDefault();
-    rejectForm.post(route('finance.general-ledger.grni-control.candidates.reject', { candidate: candidateId }), {
+    rejectForm.post(`/finance/general-ledger/grni-control/candidates/${encodeURIComponent(candidateId)}/reject`, {
       preserveScroll: true,
       onSuccess: () => {
         setRejectCandidateId(null);
@@ -194,7 +192,7 @@ export default function GrniControlWorkspace({ queues, permissions }: Props) {
   return (
     <div className="workspace">
       <WorkspaceHeader title="GRNI Control">
-        <Link href={route('finance.general-ledger.grni-control')} preserveScroll className="btn btn-secondary">
+        <Link href="/finance/general-ledger/grni-control" preserveScroll className="btn btn-secondary">
           <Icon name="refresh" /> Refresh
         </Link>
       </WorkspaceHeader>
@@ -437,7 +435,7 @@ function QueueActions({
   rejectCandidateId: string | null;
   setSelectedId: (id: string) => void;
   setRejectCandidateId: (id: string | null) => void;
-  postAction: (name: string, parameters: Record<string, string>) => void;
+  postAction: (path: string) => void;
 }) {
   return (
     <>
@@ -451,7 +449,7 @@ function QueueActions({
             type="button"
             size="sm"
             disabled={processing}
-            onClick={() => postAction('finance.general-ledger.grni-control.candidates.approve', { candidate: item.id })}
+            onClick={() => postAction(`/finance/general-ledger/grni-control/candidates/${encodeURIComponent(item.id)}/approve`)}
           >
             <Icon name="finance" /> Approve
           </Button>
@@ -472,7 +470,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.general-ledger.grni-control.candidates.materialize', { candidate: item.id })}
+          onClick={() => postAction(`/finance/general-ledger/grni-control/candidates/${encodeURIComponent(item.id)}/materialize`)}
         >
           <Icon name="finance" /> Draft
         </Button>
@@ -483,7 +481,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.general-ledger.grni-control.journals.authorize-finalization', { journalEntry: item.id })}
+          onClick={() => postAction(`/finance/general-ledger/grni-control/journals/${encodeURIComponent(item.id)}/authorize-finalization`)}
         >
           <Icon name="finance" /> Authorize
         </Button>
@@ -494,7 +492,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.general-ledger.grni-control.journals.post', { journalEntry: item.id })}
+          onClick={() => postAction(`/finance/general-ledger/grni-control/journals/${encodeURIComponent(item.id)}/post`)}
         >
           <Icon name="finance" /> Post
         </Button>
