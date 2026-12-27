@@ -1,9 +1,8 @@
 import React from 'react';
 import { Link } from '@inertiajs/react';
-import Icon from '../primitives/Icon';
+import Icon, { type IconName } from '../primitives/Icon';
 
-interface NotificationCardProps {
-  notification: {
+export interface NotificationItem {
     id: string;
     type: string;
     title: string;
@@ -11,8 +10,11 @@ interface NotificationCardProps {
     priority: string;
     is_read: boolean;
     created_at: string;
-    data: any;
-  };
+    data?: Record<string, unknown> | null;
+}
+
+interface NotificationCardProps {
+  notification: NotificationItem;
   onMarkRead: (id: string) => void;
 }
 
@@ -25,9 +27,9 @@ export default function NotificationCard({ notification, onMarkRead }: Notificat
     }
   };
 
-  const getModuleIcon = (type: string) => {
-    if (type.includes('Task')) return 'check-circle';
-    if (type.includes('WorkOrder')) return 'wrench';
+  const getModuleIcon = (type: string): IconName => {
+    if (type.includes('Task')) return 'housekeeping';
+    if (type.includes('WorkOrder')) return 'engineering';
     return 'bell';
   };
 
@@ -49,7 +51,7 @@ export default function NotificationCard({ notification, onMarkRead }: Notificat
         backgroundColor: notification.is_read ? 'transparent' : '#f0fdf4'
     }}>
       <div style={{ color: getPriorityColor(notification.priority), paddingTop: '4px' }}>
-        <Icon name={getModuleIcon(notification.type) as any} style={{ width: '20px', height: '20px' }} />
+        <Icon name={getModuleIcon(notification.type)} style={{ width: '20px', height: '20px' }} />
       </div>
       
       <div style={{ flex: 1 }}>
@@ -64,8 +66,9 @@ export default function NotificationCard({ notification, onMarkRead }: Notificat
               onClick={() => onMarkRead(notification.id)}
               style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
               title="Mark as read"
+              aria-label="Mark as read"
             >
-              <Icon name="check" style={{ width: '16px', height: '16px' }} />
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m5 12 4 4L19 6" /></svg>
             </button>
           )}
         </div>

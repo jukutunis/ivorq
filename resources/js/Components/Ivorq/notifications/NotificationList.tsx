@@ -1,8 +1,8 @@
 import React from 'react';
-import NotificationCard from './NotificationCard';
+import NotificationCard, { type NotificationItem } from './NotificationCard';
 
 interface NotificationListProps {
-  notifications: any[];
+  notifications: NotificationItem[];
   onMarkRead: (id: string) => void;
 }
 

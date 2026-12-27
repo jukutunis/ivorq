@@ -8,6 +8,8 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Modules\Foundation\Notification\Models\AppNotification;
 use App\Http\Controllers\Controller;
+use Illuminate\Database\Eloquent\Builder;
+use Shared\Services\CurrentPropertyService;
 
 class NotificationController extends Controller
 {
@@ -19,69 +21,47 @@ class NotificationController extends Controller
         return Inertia::render('Notifications/Index');
     }
 
-    /**
-     * API: Get notifications for the current user and active property.
-     */
+    /** Scope to the Property established by existing authenticated security middleware, never a client selector. */
+    private function scoped(Request $request): Builder
+    {
+        $propertyId = app(CurrentPropertyService::class)->getExplicitPropertyId();
+        abort_unless(is_string($propertyId) && $propertyId !== '' && $request->user(), 403);
+        $requested = $request->header('X-Property-ID');
+        abort_if($requested !== null && $requested !== $propertyId, 403);
+
+        return AppNotification::query()->where('property_id', $propertyId)
+            ->where('user_id', $request->user()->id);
+    }
+
     public function getNotifications(Request $request): JsonResponse
     {
-        $propertyId = $request->header('X-Property-ID') ?? $request->cookie('active_property_id');
-        
-        $notifications = AppNotification::where('user_id', $request->user()->id)
-            ->when($propertyId, function ($query, $propertyId) {
-                return $query->where('property_id', $propertyId);
-            })
-            ->orderBy('created_at', 'desc')
-            ->paginate($request->get('per_page', 15));
+        $notifications = $this->scoped($request)->orderByDesc('created_at')->orderByDesc('id')
+            ->paginate(max(1, min(100, $request->integer('per_page', 15))));
 
         return response()->json($notifications);
     }
 
-    /**
-     * API: Get unread count.
-     */
     public function getUnreadCount(Request $request): JsonResponse
     {
-        $propertyId = $request->header('X-Property-ID') ?? $request->cookie('active_property_id');
-        
-        $count = AppNotification::where('user_id', $request->user()->id)
-            ->when($propertyId, function ($query, $propertyId) {
-                return $query->where('property_id', $propertyId);
-            })
-            ->where('is_read', false)
-            ->count();
+        $count = $this->scoped($request)->where('is_read', false)->count();
 
         return response()->json(['count' => $count]);
     }
 
-    /**
-     * API: Mark a single notification as read.
-     */
     public function markAsRead(Request $request, string $id): JsonResponse
     {
-        $notification = AppNotification::where('user_id', $request->user()->id)
-            ->findOrFail($id);
-            
+        $notification = $this->scoped($request)->findOrFail($id);
         $notification->markAsRead();
 
         return response()->json(['success' => true]);
     }
 
-    /**
-     * API: Mark all notifications as read for current property/user.
-     */
     public function markAllAsRead(Request $request): JsonResponse
     {
-        $propertyId = $request->header('X-Property-ID') ?? $request->cookie('active_property_id');
-        
-        AppNotification::where('user_id', $request->user()->id)
-            ->when($propertyId, function ($query, $propertyId) {
-                return $query->where('property_id', $propertyId);
-            })
-            ->where('is_read', false)
-            ->update([
-                'is_read' => true,
-                'read_at' => now(),
-            ]);
+        $this->scoped($request)->where('is_read', false)->update([
+            'is_read' => true,
+            'read_at' => now(),
+        ]);
 
         return response()->json(['success' => true]);
     }

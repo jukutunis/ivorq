@@ -6,7 +6,6 @@ use Illuminate\Support\Facades\Route;
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/', fn () => redirect('/frontdesk'));
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
 });
 
 use App\Http\Controllers\Ivorq\EngineeringController;
@@ -39,6 +38,18 @@ use Modules\Foundation\Notification\Http\Controllers\NotificationController;
 use Modules\Operations\FrontDesk\Http\Controllers\EngineeringAvailabilityDependencyController;
 use Modules\Operations\FrontDesk\Http\Controllers\HousekeepingReadinessDependencyController;
 use Modules\SalesAndEventManagement\Http\Controllers\BEODistributionController;
+
+// Browser-session endpoints use the existing web security middleware and
+// server-established active Property; bearer-token API routes remain separate.
+Route::middleware(['auth', 'verified', 'active.property'])->prefix('notifications')->group(function () {
+    Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::middleware('throttle:api')->group(function () {
+        Route::get('/data', [NotificationController::class, 'getNotifications']);
+        Route::get('/unread-count', [NotificationController::class, 'getUnreadCount']);
+        Route::put('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead']);
+    });
+});
 
 Route::middleware(['auth', 'active.property'])->group(function () {
     Route::get('/frontdesk', fn () => redirect('/frontdesk/arrivals'));

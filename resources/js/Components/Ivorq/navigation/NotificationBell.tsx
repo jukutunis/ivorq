@@ -2,17 +2,20 @@ import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 import { Link } from '@inertiajs/react';
 import Icon from '../primitives/Icon';
-import NotificationCard from '../notifications/NotificationCard';
+import NotificationCard, { type NotificationItem } from '../notifications/NotificationCard';
 
 export default function NotificationBell() {
   const [unreadCount, setUnreadCount] = useState(0);
-  const [notifications, setNotifications] = useState([]);
+  const [loadError, setLoadError] = useState(false);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [actionError, setActionError] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const fetchUnreadCount = async () => {
     try {
-      const res = await axios.get('/api/notifications/unread-count');
+      const res = await axios.get('/notifications/unread-count');
       setUnreadCount(res.data.count);
     } catch (e) {
       console.error(e);
@@ -20,32 +23,39 @@ export default function NotificationBell() {
   };
 
   const fetchNotifications = async () => {
+    setLoadingNotifications(true);
     try {
-      const res = await axios.get('/api/notifications?per_page=5');
+      setLoadError(false);
+      const res = await axios.get('/notifications/data?per_page=5');
       setNotifications(res.data.data || []);
-    } catch (e) {
-      console.error(e);
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    } finally {
+      setLoadingNotifications(false);
     }
   };
 
   const markAllRead = async (e: React.MouseEvent) => {
     e.preventDefault();
     try {
-      await axios.post('/api/notifications/mark-all-read');
+      setActionError(false);
+      await axios.post('/notifications/mark-all-read');
       setUnreadCount(0);
-      setNotifications(notifications.map((n: any) => ({ ...n, is_read: true })));
-    } catch (e) {
-      console.error(e);
+      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    } catch {
+      setActionError(true);
     }
   };
 
   const markRead = async (id: string) => {
     try {
-      await axios.put(`/api/notifications/${id}/read`);
-      setUnreadCount(prev => Math.max(0, prev - 1));
-      setNotifications(notifications.map((n: any) => n.id === id ? { ...n, is_read: true } : n));
-    } catch (e) {
-      console.error(e);
+      setActionError(false);
+      await axios.put(`/notifications/${id}/read`);
+      await fetchUnreadCount();
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
+    } catch {
+      setActionError(true);
     }
   };
 
@@ -54,7 +64,9 @@ export default function NotificationBell() {
     
     // Polling every 30 seconds
     const interval = setInterval(fetchUnreadCount, 30000);
-    return () => clearInterval(interval);
+    const onChange = () => { void fetchUnreadCount(); };
+    window.addEventListener('ivorq:notifications-changed', onChange);
+    return () => { clearInterval(interval); window.removeEventListener('ivorq:notifications-changed', onChange); };
   }, []);
 
   useEffect(() => {
@@ -76,7 +88,12 @@ export default function NotificationBell() {
   return (
     <div className="notification-bell" ref={dropdownRef} style={{ position: 'relative' }}>
       <button 
-        onClick={() => setIsOpen(!isOpen)}
+        aria-label="Notifications"
+        aria-expanded={isOpen}
+        onClick={() => {
+          if (!isOpen) setLoadingNotifications(true);
+          setIsOpen(!isOpen);
+        }}
         style={{ background: 'none', border: 'none', cursor: 'pointer', position: 'relative', display: 'flex' }}
       >
         <Icon name="bell" style={{ width: '18px', height: '18px' }} />
@@ -90,6 +107,9 @@ export default function NotificationBell() {
             borderRadius: '10px',
             fontSize: '10px',
             padding: '2px 4px',
+            width: 'auto',
+            height: 'auto',
+            minWidth: '18px',
             fontWeight: 'bold',
             lineHeight: 1
           }}>
@@ -100,10 +120,12 @@ export default function NotificationBell() {
 
       {isOpen && (
         <div className="notification-dropdown" style={{
-            position: 'absolute',
-            top: '40px',
-            right: '0',
-            width: '350px',
+            position: 'fixed',
+            top: '56px',
+            right: '12px',
+            width: 'min(350px, calc(100vw - 24px))',
+            display: 'flex',
+            flexDirection: 'column',
             background: 'white',
             border: '1px solid #e2e8f0',
             borderRadius: '8px',
@@ -131,13 +153,18 @@ export default function NotificationBell() {
             </button>
           </div>
           
+          {actionError && <p role="alert" className="text-xs text-red-700 p-3">Could not update read status. Please try again.</p>}
           <div className="notif-body" style={{ maxHeight: '350px', overflowY: 'auto' }}>
-            {notifications.length === 0 ? (
+            {loadingNotifications ? (
+                <div role="status" style={{ padding: 16, color: "#64748b" }}>Loading notifications…</div>
+            ) : loadError ? (
+                <div role="alert" style={{ padding: 16, color: "#b91c1c" }}>Unable to load notifications. Try reopening the menu.</div>
+            ) : notifications.length === 0 ? (
                 <div style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}>
                     No recent notifications
                 </div>
             ) : (
-                notifications.map((notif: any) => (
+                notifications.map((notif) => (
                     <NotificationCard key={notif.id} notification={notif} onMarkRead={markRead} />
                 ))
             )}
