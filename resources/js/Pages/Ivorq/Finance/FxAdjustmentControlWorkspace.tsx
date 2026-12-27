@@ -18,8 +18,6 @@ import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 import StatusBadge, { BadgeStatus } from '../../../Components/Ivorq/primitives/StatusBadge';
 
-declare const route: any;
-
 interface FxSource {
   allocation_id: string;
   allocation_amount: number;
@@ -221,7 +219,7 @@ export default function FxAdjustmentControlWorkspace({ queues, permissions }: Pr
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
-    createForm.post(route('finance.fx-adjustments.candidates.create'), {
+    createForm.post('/finance/fx-adjustments/candidates', {
       preserveScroll: true,
       onSuccess: () => createForm.reset('allocation_id'),
     });
@@ -231,7 +229,8 @@ export default function FxAdjustmentControlWorkspace({ queues, permissions }: Pr
     reviewForm.transform(() => ({
       decision: 'APPROVED',
       rejection_reason: '',
-    })).post(route('finance.fx-adjustments.candidates.review', { candidate: candidateId }), {
+    }));
+    reviewForm.post(`/finance/fx-adjustments/candidates/${encodeURIComponent(candidateId)}/review`, {
       preserveScroll: true,
       onSuccess: () => {
         setRejectCandidateId(null);
@@ -245,7 +244,8 @@ export default function FxAdjustmentControlWorkspace({ queues, permissions }: Pr
     reviewForm.transform((data) => ({
       decision: 'REJECTED',
       rejection_reason: data.rejection_reason,
-    })).post(route('finance.fx-adjustments.candidates.review', { candidate: candidateId }), {
+    }));
+    reviewForm.post(`/finance/fx-adjustments/candidates/${encodeURIComponent(candidateId)}/review`, {
       preserveScroll: true,
       onSuccess: () => {
         setRejectCandidateId(null);
@@ -254,8 +254,8 @@ export default function FxAdjustmentControlWorkspace({ queues, permissions }: Pr
     });
   };
 
-  const postAction = (name: string, parameters: Record<string, string>) => {
-    actionForm.post(route(name, parameters), {
+  const postAction = (path: string) => {
+    actionForm.post(path, {
       preserveScroll: true,
     });
   };
@@ -268,7 +268,7 @@ export default function FxAdjustmentControlWorkspace({ queues, permissions }: Pr
   return (
     <div className="workspace">
       <WorkspaceHeader title="Finance / FX Adjustments">
-        <Link href={route('finance.fx-adjustments.index')} preserveScroll className="btn btn-secondary">
+        <Link href={'/finance/fx-adjustments'} preserveScroll className="btn btn-secondary">
           <Icon name="refresh" /> Refresh
         </Link>
       </WorkspaceHeader>
@@ -623,7 +623,7 @@ function QueueActions({
   rejectCandidateId: string | null;
   setSelectedId: (id: string) => void;
   setRejectCandidateId: (id: string | null) => void;
-  postAction: (name: string, parameters: Record<string, string>) => void;
+  postAction: (path: string) => void;
   approveCandidate: (candidateId: string) => void;
 }) {
   return (
@@ -659,7 +659,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.fx-adjustments.candidates.materialize', { candidate: item.id })}
+          onClick={() => postAction(`/finance/fx-adjustments/candidates/${encodeURIComponent(item.id)}/materialize`)}
         >
           <Icon name="finance" /> Draft
         </Button>
@@ -670,7 +670,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.fx-adjustments.journals.authorize-finalization', { journalEntry: item.id })}
+          onClick={() => postAction(`/finance/fx-adjustments/journals/${encodeURIComponent(item.id)}/authorize-finalization`)}
         >
           <Icon name="finance" /> Authorize
         </Button>
@@ -681,7 +681,7 @@ function QueueActions({
           type="button"
           size="sm"
           disabled={processing}
-          onClick={() => postAction('finance.fx-adjustments.journals.post', { journalEntry: item.id })}
+          onClick={() => postAction(`/finance/fx-adjustments/journals/${encodeURIComponent(item.id)}/post`)}
         >
           <Icon name="finance" /> Post
         </Button>

@@ -238,7 +238,7 @@ function SupplierInvoiceIntake({ sources, canRegister }: { sources: IntakeSource
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            form.post(route('finance.payables.supplier-invoices.store'), {
+            form.post('/finance/payables/supplier-invoices', {
               preserveScroll: true,
               onSuccess: () => form.setData('registration_idempotency_key', crypto.randomUUID()),
             });
@@ -427,7 +427,7 @@ function InvoiceApprovalActions({ invoice }: { invoice: Invoice }) {
                   const reason = resolveForm.data.resolution_reason.trim();
                   if (reason.length < 3) { alert('A meaningful resolution reason of at least 3 characters is required.'); return; }
                   if (!confirm('Confirm exception resolution. You will be redirected for sensitive action confirmation if needed.')) return;
-                  resolveForm.post(route('finance.payables.supplier-invoices.resolve-exception', { invoice: invoice.id }));
+                  resolveForm.post(`/finance/payables/supplier-invoices/${encodeURIComponent(invoice.id)}/resolve-exception`);
                 }}
                 disabled={resolveForm.processing || resolveForm.data.resolution_reason.trim().length < 3}
                 style={{ fontSize: '12px' }}
@@ -451,7 +451,7 @@ function InvoiceApprovalActions({ invoice }: { invoice: Invoice }) {
             className="btn btn-primary"
             onClick={() => {
               if (!confirm('Confirm approval. You will be redirected for sensitive action confirmation if needed.')) return;
-              approveForm.post(route('finance.payables.supplier-invoices.approve', { invoice: invoice.id }));
+              approveForm.post(`/finance/payables/supplier-invoices/${encodeURIComponent(invoice.id)}/approve`);
             }}
             disabled={approveForm.processing}
             style={{ fontSize: '12px' }}
@@ -488,7 +488,7 @@ function InvoiceApprovalActions({ invoice }: { invoice: Invoice }) {
                   const reason = rejectForm.data.rejection_reason.trim();
                   if (reason.length < 3) { alert('A meaningful rejection reason of at least 3 characters is required.'); return; }
                   if (!confirm('Confirm rejection. You will be redirected for sensitive action confirmation if needed.')) return;
-                  rejectForm.post(route('finance.payables.supplier-invoices.reject', { invoice: invoice.id }));
+                  rejectForm.post(`/finance/payables/supplier-invoices/${encodeURIComponent(invoice.id)}/reject`);
                 }}
                 disabled={rejectForm.processing || rejectForm.data.rejection_reason.trim().length < 3}
                 style={{ fontSize: '12px' }}

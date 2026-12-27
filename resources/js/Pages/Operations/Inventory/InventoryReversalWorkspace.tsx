@@ -76,7 +76,7 @@ export default function InventoryReversalWorkspace({
 
     const onRequestSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        requestForm.post(route('operations.inventory.reversals.request'), {
+        requestForm.post('/operations/inventory/reversals/request', {
             onSuccess: () => {
                 setShowRequestForm(false);
                 requestForm.reset('reversal_reason');
@@ -87,7 +87,7 @@ export default function InventoryReversalWorkspace({
     const onExecuteSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!existingApproval) return;
-        executeForm.post(route('operations.inventory.reversals.execute', { approvalRequest: existingApproval.id }), {
+        executeForm.post(`/operations/inventory/reversals/${encodeURIComponent(existingApproval.id)}/execute`, {
             onSuccess: () => {
                 setShowExecuteForm(false);
             },
@@ -609,11 +609,11 @@ export default function InventoryReversalWorkspace({
                         <div className="bg-white rounded border border-gray-200 shadow-sm p-6">
                             <h3 className="text-md font-bold text-gray-900 mb-3">Related Records</h3>
                             <div className="space-y-2 text-sm">
-                                {isReversal ? (
+                                {transaction.reverses_inventory_transaction_id ? (
                                     <div>
                                         <span className="text-xs text-gray-400 block">Original Transaction</span>
                                         <Link
-                                            href={route('operations.inventory.reversals.show', { transaction: transaction.reverses_inventory_transaction_id })}
+                                            href={`/operations/inventory/reversals/${encodeURIComponent(transaction.reverses_inventory_transaction_id)}`}
                                             className="text-blue-600 hover:underline break-all"
                                         >
                                             {transaction.reverses_inventory_transaction_id}
@@ -624,7 +624,7 @@ export default function InventoryReversalWorkspace({
                                         <div>
                                             <span className="text-xs text-gray-400 block">Linked Reversal Transaction</span>
                                             <Link
-                                                href={route('operations.inventory.reversals.show', { transaction: existingReversal.id })}
+                                                href={`/operations/inventory/reversals/${encodeURIComponent(existingReversal.id)}`}
                                                 className="text-blue-600 hover:underline break-all"
                                             >
                                                 {existingReversal.id}
