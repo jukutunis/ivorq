@@ -109,7 +109,8 @@ return new class extends Migration
                     REFERENCES property_capacity_boundaries(property_id, date_label, evidence_digest, utc_instant) ON DELETE RESTRICT
             );
 
-            CREATE FUNCTION fn_capacity_period_evidence_immutable()
+            -- Laravel migrate:fresh drops tables but can retain this function.
+            CREATE OR REPLACE FUNCTION fn_capacity_period_evidence_immutable()
             RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 RAISE EXCEPTION 'Capacity-period evidence is append-only' USING ERRCODE = '23514';

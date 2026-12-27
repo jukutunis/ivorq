@@ -30,6 +30,20 @@ class CapacityPeriodEvidenceFoundationTest extends PostgresTestCase
         }
         DB::transaction(fn () => $migration->up());
 
+        // PostgreSQL migrate:fresh drops the tables/triggers but retains
+        // standalone SQL functions. Simulate that exact residue while empty.
+        DB::transaction(function () use ($migration): void {
+            DB::unprepared('DROP TABLE property_capacity_windows, property_capacity_boundaries,
+                property_capacity_coverage_revisions, property_capacity_policy_versions');
+            $this->assertNotNull(DB::selectOne("SELECT to_regprocedure('fn_capacity_period_evidence_immutable()') AS fn")->fn);
+            $migration->up();
+        });
+        foreach (self::TABLES as $table) {
+            $this->assertTrue(Schema::hasTable($table));
+            $this->assertSame(0, DB::table($table)->count());
+        }
+
+
         // Real PG foreign keys/checks/triggers exercised with synthetic rows
         // in a rollback-only transaction. No actual authorizing writer exists.
         DB::beginTransaction();

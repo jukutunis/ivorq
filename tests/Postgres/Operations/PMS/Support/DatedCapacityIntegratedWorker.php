@@ -84,11 +84,11 @@ try {
     $result['pg_pid'] = $pgPid;
     if ($config['hold']) {
         $captured = false;
-        // Pause the real service immediately after its actual Property FOR UPDATE returns.
+        // Pause the real service immediately after its actual Property row gate returns.
         DB::listen(static function (QueryExecuted $query) use (&$captured, $config, $pgPid, $write, $wait): void {
             $sql = strtolower($query->sql);
             if ($captured || ! str_contains($sql, 'from "properties"')
-                || ! str_contains($sql, 'for update') || ! in_array($config['property_id'], $query->bindings, true)) {
+                || ! (str_contains($sql, 'for update') || str_contains($sql, 'for no key update')) || ! in_array($config['property_id'], $query->bindings, true)) {
                 return;
             }
             $captured = true;

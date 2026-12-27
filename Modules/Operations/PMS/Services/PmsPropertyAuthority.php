@@ -60,23 +60,55 @@ class PmsPropertyAuthority
         return [$freshActor, $propertyId];
     }
 
-    /** Revalidate the same actor, epoch, membership and permission after the Property lock. */
+    /**
+     * Coordinate the existing Property gate with actual identity/session revocation.
+     * On PostgreSQL NO KEY UPDATE still excludes domain writers taking UPDATE or
+     * NO KEY UPDATE, without blocking their security-audit FK KEY SHARE checks.
+     */
     public function lockForMutation(User $actor, string $propertyId, string $permission): void
     {
         abort_unless(DB::transactionLevel() > 0, 409);
-        abort_unless(DB::table('properties')->where('id', $propertyId)->lockForUpdate()->first(), 403);
-        [$fresh, $current] = $this->require($permission);
-        abort_unless($current === $propertyId && $fresh->id === $actor->id
-            && (int) $fresh->auth_epoch === (int) $actor->auth_epoch, 403);
+        $lock = DB::getDriverName() === 'pgsql' ? 'for no key update' : true;
 
-        // Revalidate real web/API credential evidence as well as the cached actor.
-        // Explicit internal service calls have no routed request or auth session.
+        abort_unless(DB::table('properties')->where('id', $propertyId)->lock($lock)->first(), 403);
+
+        // Same actor and ordering as epoch writers: hold the user row before
+        // touching credential evidence. Audit FK KEY SHARE remains compatible.
+        abort_unless(DB::table('users')->where('id', $actor->id)
+            ->where('is_active', true)->whereNull('deleted_at')->lock($lock)->first(), 403);
+        $fresh = $this->assertSameAuthority($actor, $propertyId, $permission);
+
         $request = request();
         $token = auth()->user()?->currentAccessToken();
         if ($request->route() !== null || $token instanceof PersonalAccessToken
             || ($request->hasSession() && $request->session()->has('auth_epoch'))) {
+            // Lock only the exact routed credential, never a token row before
+            // its session (revokeOne takes the session row first).
+            $session = DB::table('user_sessions')->where('user_id', $actor->id)
+                ->where('property_id', $propertyId)->where('auth_epoch', (int) $actor->auth_epoch);
+            if ($token instanceof PersonalAccessToken) {
+                $session->where('channel', 'api')->where('token_id', $token->id);
+            } else {
+                abort_unless($request->hasSession(), 403);
+                $digest = hash('sha256', "IVORQ-WEB-SESSION-V1\0".$request->session()->getId());
+                $session->where('channel', 'web')->where('web_session_digest', $digest);
+            }
+            abort_unless($session->lock($lock)->first(), 403);
+
+            // A security writer may have committed while the session lock was
+            // waiting. Recheck current membership, permission, and credential.
+            $fresh = $this->assertSameAuthority($actor, $propertyId, $permission);
             abort_unless(app(AuthenticatedSecurityService::class)->valid($fresh, $request, $token), 403);
         }
+    }
+
+    private function assertSameAuthority(User $actor, string $propertyId, string $permission): User
+    {
+        [$fresh, $current] = $this->require($permission);
+        abort_unless($current === $propertyId && $fresh->id === $actor->id
+            && (int) $fresh->auth_epoch === (int) $actor->auth_epoch, 403);
+
+        return $fresh;
     }
 
     public function hasPermission(User $actor, string $propertyId, string $permission): bool

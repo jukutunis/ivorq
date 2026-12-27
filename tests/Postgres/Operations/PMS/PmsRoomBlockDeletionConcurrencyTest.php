@@ -140,7 +140,7 @@ class PmsRoomBlockDeletionConcurrencyTest extends PostgresTestCase
             $gate = $this->awaitFile($prefix.'-A-gated.json');
             $this->assertSame($a['pg_pid'], $gate['pg_pid']);
             $this->assertGreaterThan(0, $gate['transaction_level']);
-            $this->assertStringContainsString('for update', strtolower($gate['sql']));
+            $this->assertStringContainsString('for no key update', strtolower($gate['sql']));
             touch($prefix.'-B-go');
             $observation = null;
             $deadline = microtime(true) + 20;
