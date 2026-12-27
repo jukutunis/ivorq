@@ -38,8 +38,28 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
     {
         parent::setUp();
 
+        // The actual Vite entry resolves resources/js/Pages (capital P).
+        // Keep Inertia's existence assertion enabled on case-sensitive hosts.
+        config()->set('inertia.pages.paths', [resource_path('js/Pages')]);
+
         $this->property = Property::first();
-        $this->user = User::first();
+        // Use an isolated, non-privileged member of the fixture Property.
+        // The current authenticated-security middleware requires a real web session
+        // and active membership, not a seeded platform actor via actingAs().
+        $this->user = User::create([
+            'name' => 'Inventory Reversal QA Actor',
+            'email' => 'inventory-reversal-qa@example.test',
+            'password' => 'password',
+            'is_active' => true,
+            'is_system_admin' => false,
+            'email_verified_at' => now(),
+        ]);
+        $this->user->properties()->attach($this->property->id, [
+            'is_default' => true,
+            'status' => 'active',
+            'joined_at' => now(),
+        ]);
+        setPermissionsTeamId($this->property->id);
 
         app(\Shared\Services\CurrentPropertyService::class)->setPropertyId($this->property->id);
 
@@ -85,6 +105,38 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
         Permission::firstOrCreate(['name' => 'inventory.reversal.request', 'guard_name' => 'web']);
         Permission::firstOrCreate(['name' => 'inventory.reversal.execute', 'guard_name' => 'web']);
+    }
+
+    private function authenticateFixtureActor(?string $permission = null): void
+    {
+        setPermissionsTeamId($this->property->id);
+        if ($permission !== null) {
+            $this->user->givePermissionTo($permission);
+        }
+
+        app(\Shared\Services\CurrentPropertyService::class)->clear();
+        auth()->forgetGuards();
+
+        // Authenticate through the application's existing web login flow. This
+        // issues real session evidence and establishes the authoritative scope.
+        $login = $this->withSession(['login.tenant_id' => $this->property->company_id])
+            ->post('/login', ['email' => $this->user->email, 'password' => 'password']);
+
+        $cookie = $login->getCookie(config('session.cookie'));
+        if ($login->getStatusCode() !== 302
+            || ! str_ends_with((string) $login->headers->get('Location'), '/frontdesk')
+            || $cookie === null) {
+            throw new \RuntimeException('Inventory reversal fixture web authentication failed.');
+        }
+
+        $this->withCookie(config('session.cookie'), $cookie->getValue())->withCredentials();
+    }
+
+    protected function tearDown(): void
+    {
+        app(\Shared\Services\CurrentPropertyService::class)->clear();
+        setPermissionsTeamId(null);
+        parent::tearDown();
     }
 
     private function createTransaction(
@@ -184,7 +236,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_unauthorized_actor_cannot_open_workspace(): void
     {
-        $this->actingAs($this->user);
+        $this->authenticateFixtureActor();
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
         $this->get(route('operations.inventory.reversals.show', ['transaction' => $tx->id]))
@@ -193,8 +245,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_authorized_actor_receives_inertia_props_correctly(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.request');
+        $this->authenticateFixtureActor('inventory.reversal.request');
 
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
@@ -217,8 +268,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_blocked_original_transaction_type_renders_blocker(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.request');
+        $this->authenticateFixtureActor('inventory.reversal.request');
 
         $tx = $this->createTransaction(TransactionTypeEnum::AdjustmentIn, 1, '5.0000', '10.0000', '50.0000');
 
@@ -235,8 +285,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_final_approved_linked_approval_request_renders_props(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.execute');
+        $this->authenticateFixtureActor('inventory.reversal.execute');
 
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
@@ -260,8 +309,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_non_final_approval_does_not_expose_execution(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.execute');
+        $this->authenticateFixtureActor('inventory.reversal.execute');
 
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
@@ -281,8 +329,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_existing_linked_reversal_does_not_expose_execution(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.execute');
+        $this->authenticateFixtureActor('inventory.reversal.execute');
 
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
@@ -308,8 +355,7 @@ class InventoryReversalWorkspaceTest extends PostgresTestCase
 
     public function test_executed_reversal_renders_state_3_evidence_correctly(): void
     {
-        $this->actingAs($this->user);
-        $this->user->givePermissionTo('inventory.reversal.execute');
+        $this->authenticateFixtureActor('inventory.reversal.execute');
 
         $tx = $this->createTransaction(TransactionTypeEnum::PurchaseReceipt, 1, '5.0000', '10.0000', '50.0000');
 
