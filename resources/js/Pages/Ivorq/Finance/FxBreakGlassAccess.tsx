@@ -7,8 +7,6 @@ import WorkspaceHeader from '../../../Components/Ivorq/workspace/WorkspaceHeader
 import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 
-declare const route: any;
-
 interface Props {
   isBroadAdmin: boolean;
   isActive: boolean;
@@ -36,7 +34,7 @@ export default function FxBreakGlassAccess({
 
   const submitActivate = (event: React.FormEvent) => {
     event.preventDefault();
-    activateForm.post(route('finance.fx-break-glass.store'), {
+    activateForm.post('/finance/fx-break-glass', {
       preserveScroll: true,
       onSuccess: () => activateForm.reset('reason'),
     });
@@ -44,7 +42,7 @@ export default function FxBreakGlassAccess({
 
   const submitDeactivate = (event: React.FormEvent) => {
     event.preventDefault();
-    deactivateForm.delete(route('finance.fx-break-glass.destroy'), {
+    deactivateForm.delete('/finance/fx-break-glass', {
       preserveScroll: true,
     });
   };
@@ -52,7 +50,7 @@ export default function FxBreakGlassAccess({
   return (
     <div className="workspace">
       <WorkspaceHeader title="Finance / FX Break‑Glass Access">
-        <Link href={route('finance.fx-adjustments.index')} preserveScroll className="btn btn-secondary">
+        <Link href={'/finance/fx-adjustments'} preserveScroll className="btn btn-secondary">
           <Icon name="finance" /> FX Workspace
         </Link>
       </WorkspaceHeader>
@@ -153,7 +151,7 @@ export default function FxBreakGlassAccess({
                 additional permissions or roles.
               </p>
               <Link
-                href={route('system.sensitive-action-confirmation.index', { intent: 'fx-break-glass' })}
+                href={'/system/sensitive-action-confirmation?intent=fx-break-glass'}
                 className="btn btn-secondary"
                 style={{ fontSize: '12px' }}
               >

@@ -12,8 +12,6 @@ import AttentionArea from '../../../Components/Ivorq/patterns/AttentionArea';
 import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 
-declare const route: any;
-
 interface ManagedUser {
   id: string;
   name: string;
@@ -52,7 +50,7 @@ export default function FxOperationalRoleAssignmentWorkspace({ roles, users }: P
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    form.post(route('finance.fx-operational-role-assignments.store'), {
+    form.post('/finance/fx-access-management', {
       preserveScroll: true,
       onSuccess: () => form.reset('reason'),
     });
@@ -61,7 +59,7 @@ export default function FxOperationalRoleAssignmentWorkspace({ roles, users }: P
   return (
     <div className="workspace">
       <WorkspaceHeader title="Finance / FX Access Management">
-        <Link href={route('finance.fx-adjustments.index')} preserveScroll className="btn btn-secondary">
+        <Link href={'/finance/fx-adjustments'} preserveScroll className="btn btn-secondary">
           <Icon name="finance" /> FX Workspace
         </Link>
       </WorkspaceHeader>

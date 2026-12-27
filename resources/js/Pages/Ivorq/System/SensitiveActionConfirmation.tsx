@@ -7,8 +7,6 @@ import WorkspaceHeader from '../../../Components/Ivorq/workspace/WorkspaceHeader
 import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 
-declare const route: any;
-
 interface Props {
   intent: string;
   intentLabel: string;
@@ -39,7 +37,7 @@ export default function SensitiveActionConfirmation({
 
   const submitConfirm = (event: React.FormEvent) => {
     event.preventDefault();
-    confirmForm.post(route('system.sensitive-action-confirmation.store'), {
+    confirmForm.post('/system/sensitive-action-confirmation', {
       preserveScroll: true,
       onSuccess: () => confirmForm.reset('password'),
     });
@@ -47,7 +45,7 @@ export default function SensitiveActionConfirmation({
 
   const submitInvalidate = (event: React.FormEvent) => {
     event.preventDefault();
-    invalidateForm.delete(route('system.sensitive-action-confirmation.destroy'), {
+    invalidateForm.delete('/system/sensitive-action-confirmation', {
       preserveScroll: true,
     });
   };
