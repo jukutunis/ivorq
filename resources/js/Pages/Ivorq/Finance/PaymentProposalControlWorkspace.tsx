@@ -17,8 +17,6 @@ import StatusBadge, { BadgeStatus } from '../../../Components/Ivorq/primitives/S
 import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 
-declare const route: any;
-
 interface ProposalItem {
   id: string;
   source_amount: string;
@@ -111,7 +109,7 @@ export default function PaymentProposalControlWorkspace({ proposals, permissions
     <div className="workspace">
       <WorkspaceHeader title="Payment Proposal Control">
         <Link
-          href={route('finance.payables.ap-grni-settlement-control')}
+          href={'/finance/payables/ap-grni-settlement-control'}
           preserveScroll
           className="btn btn-secondary"
         >
@@ -156,7 +154,7 @@ export default function PaymentProposalControlWorkspace({ proposals, permissions
                   Draft proposals are created from AP/GRNI settlement evidence.
                 </div>
                 <Link
-                  href={route('finance.payables.ap-grni-settlement-control')}
+                  href={'/finance/payables/ap-grni-settlement-control'}
                   className="btn btn-primary"
                   style={{ fontSize: '12px', width: '100%' }}
                 >
@@ -307,7 +305,7 @@ function ProposalApprovalActions({ proposal }: { proposal: Proposal }) {
 
   const handleApprove = () => {
     if (!confirm('Confirm approval of this payment proposal. You will be redirected for sensitive action confirmation if needed.')) return;
-    approveForm.post(route('finance.payables.payment-proposals.approve', { proposal: proposal.id }));
+    approveForm.post(`/finance/payables/payment-proposals/${encodeURIComponent(proposal.id)}/approve`);
   };
 
   const handleReject = () => {
@@ -317,7 +315,7 @@ function ProposalApprovalActions({ proposal }: { proposal: Proposal }) {
       return;
     }
     if (!confirm('Confirm rejection of this payment proposal. You will be redirected for sensitive action confirmation if needed.')) return;
-    rejectForm.post(route('finance.payables.payment-proposals.reject', { proposal: proposal.id }));
+    rejectForm.post(`/finance/payables/payment-proposals/${encodeURIComponent(proposal.id)}/reject`);
   };
 
   if (!canApprove || !canReject) {

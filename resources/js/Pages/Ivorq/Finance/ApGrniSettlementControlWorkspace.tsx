@@ -17,8 +17,6 @@ import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 import StatusBadge, { BadgeStatus } from '../../../Components/Ivorq/primitives/StatusBadge';
 
-declare const route: any;
-
 interface VendorEvidence {
   name: string | null;
   code: string | null;
@@ -216,14 +214,14 @@ export default function ApGrniSettlementControlWorkspace({ projection, payment_p
 
   const createDraft = (journalEntryId: string) => {
     createForm.setData('journal_entry_ids', [journalEntryId]);
-    createForm.post(route('finance.payables.ap-grni-settlement-control.payment-proposals.create'), {
+    createForm.post('/finance/payables/ap-grni-settlement-control/payment-proposals', {
       preserveScroll: true,
     });
   };
 
   const submitCancel = (event: React.FormEvent, proposalId: string) => {
     event.preventDefault();
-    cancelForm.post(route('finance.payables.ap-grni-settlement-control.payment-proposals.cancel', { paymentProposal: proposalId }), {
+    cancelForm.post(`/finance/payables/ap-grni-settlement-control/payment-proposals/${encodeURIComponent(proposalId)}/cancel`, {
       preserveScroll: true,
       onSuccess: () => {
         setCancelProposalId(null);
@@ -238,7 +236,7 @@ export default function ApGrniSettlementControlWorkspace({ projection, payment_p
       ap_journal_entry_id: apJournalEntryId,
       payment_journal_entry_id: paymentJournalEntryId,
     });
-    allocateForm.post(route('finance.payables.settlement-allocations.allocate'), {
+    allocateForm.post('/finance/payables/settlement-allocations', {
       preserveScroll: true,
       onSuccess: () => {
         setAllocatePaymentId(null);
@@ -250,7 +248,7 @@ export default function ApGrniSettlementControlWorkspace({ projection, payment_p
   return (
     <div className="workspace">
       <WorkspaceHeader title="AP / GRNI Settlement Control">
-        <Link href={route('finance.payables.ap-grni-settlement-control')} preserveScroll className="btn btn-secondary">
+        <Link href={'/finance/payables/ap-grni-settlement-control'} preserveScroll className="btn btn-secondary">
           <Icon name="refresh" /> Refresh
         </Link>
       </WorkspaceHeader>

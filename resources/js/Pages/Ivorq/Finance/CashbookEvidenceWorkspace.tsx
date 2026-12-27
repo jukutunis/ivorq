@@ -17,8 +17,6 @@ import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 import StatusBadge from '../../../Components/Ivorq/primitives/StatusBadge';
 
-declare const route: any;
-
 interface Transaction {
   id: string;
   direction: string | null;
@@ -151,7 +149,13 @@ export default function CashbookEvidenceWorkspace({ transactions, approved_propo
 
   const submitExecute = (event: React.FormEvent) => {
     event.preventDefault();
-    executeForm.post(route('finance.payables.cash-payment-execute.execute'), {
+    if (!executeItemId || !executeSessionId || !executeInstrumentId || executeForm.processing) return;
+    executeForm.setData({
+      payment_proposal_item_id: executeItemId,
+      cashier_session_id: executeSessionId,
+      cashier_payment_instrument_id: executeInstrumentId,
+    });
+    executeForm.post('/finance/payables/cash-payment-execute', {
       preserveScroll: true,
       onSuccess: () => {
         setExecuteItemId(null);
@@ -163,7 +167,7 @@ export default function CashbookEvidenceWorkspace({ transactions, approved_propo
   return (
     <div className="workspace">
       <WorkspaceHeader title="Cashbook Evidence Control">
-        <Link href={route('finance.payables.payment-proposals.index')} preserveScroll className="btn btn-secondary">
+        <Link href={'/finance/payables/payment-proposals'} preserveScroll className="btn btn-secondary">
           <Icon name="file-text" /> Payment Proposals
         </Link>
       </WorkspaceHeader>
@@ -369,9 +373,6 @@ export default function CashbookEvidenceWorkspace({ transactions, approved_propo
                                     Cancel
                                   </Button>
                                   <form onSubmit={submitExecute} style={{ display: 'inline' }}>
-                                    <input type="hidden" name="payment_proposal_item_id" value={item.id} onChange={(e) => executeForm.setData('payment_proposal_item_id', e.target.value)} />
-                                    <input type="hidden" name="cashier_session_id" value={executeSessionId} onChange={(e) => executeForm.setData('cashier_session_id', e.target.value)} />
-                                    <input type="hidden" name="cashier_payment_instrument_id" value={executeInstrumentId} onChange={(e) => executeForm.setData('cashier_payment_instrument_id', e.target.value)} />
                                     <Button type="submit" size="sm" disabled={!executeSessionId || !executeInstrumentId || executeForm.processing}>
                                       Execute Cash Payment
                                     </Button>
