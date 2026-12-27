@@ -40,21 +40,13 @@ class UserLifecycleService
     public function activate(User $actor, string $targetId, string $propertyId): User
     {
         return DB::transaction(function () use ($actor, $targetId, $propertyId): User {
-            [$target, $property] = $this->lockScopedTarget($targetId, $propertyId);
+            [$target, $property, $lockedProperties] = $this->lockMembershipScope($targetId, $propertyId);
             $this->administrationGuard->assertOrdinaryMutationAllowed($target, $property);
             if ($target->is_active) {
                 return $target;
             }
 
-            $memberships = DB::table('property_user')
-                ->join('properties', 'properties.id', '=', 'property_user.property_id')
-                ->where('property_user.user_id', $target->id)
-                ->where('properties.company_id', $property->company_id)
-                ->where('properties.is_active', true)
-                ->whereNull('properties.deleted_at')
-                ->where('property_user.status', 'active')
-                ->lockForUpdate()
-                ->get(['property_user.property_id', 'property_user.is_default']);
+            $memberships = $this->lockMembershipRows($target, $property, $lockedProperties, true);
 
             if ($memberships->isEmpty() || $memberships->where('is_default', true)->count() !== 1) {
                 throw new DomainException('ACTIVE_USER_REQUIRES_ONE_VALID_DEFAULT_MEMBERSHIP');
@@ -96,15 +88,9 @@ class UserLifecycleService
     public function removeMembership(User $actor, string $targetId, string $propertyId, ?string $replacementPropertyId): User
     {
         return DB::transaction(function () use ($actor, $targetId, $propertyId, $replacementPropertyId): User {
-            [$target, $property] = $this->lockScopedTarget($targetId, $propertyId);
+            [$target, $property, $lockedProperties] = $this->lockMembershipScope($targetId, $propertyId);
             $this->administrationGuard->assertOrdinaryMutationAllowed($target, $property);
-            $memberships = DB::table('property_user')
-                ->join('properties', 'properties.id', '=', 'property_user.property_id')
-                ->where('property_user.user_id', $target->id)
-                ->where('properties.company_id', $property->company_id)
-                ->where('property_user.status', 'active')
-                ->lockForUpdate()
-                ->get(['property_user.property_id', 'property_user.is_default']);
+            $memberships = $this->lockMembershipRows($target, $property, $lockedProperties, false);
             $current = $memberships->firstWhere('property_id', $propertyId);
             if ($current === null) {
                 throw new NotFoundException('Property membership');
@@ -174,6 +160,62 @@ class UserLifecycleService
 
             return $target;
         });
+    }
+
+    /**
+     * Property-first ordering with PMS. Lock the entire relevant Company scope
+     * deterministically before taking the target user lock. NO KEY UPDATE
+     * excludes Property changes/deletes and the PMS gate but permits audit FK
+     * KEY SHARE from other existing user-first security writers.
+     */
+    private function lockMembershipScope(string $targetId, string $propertyId): array
+    {
+        $property = Property::query()->whereKey($propertyId)->where('is_active', true)->whereNull('deleted_at')->first();
+        if (! $property || ! $property->company()->where('is_active', true)->whereNull('deleted_at')->exists()) {
+            throw new NotFoundException('Property');
+        }
+        $companyId = $property->company_id;
+        $ids = DB::table('property_user')
+            ->join('properties', 'properties.id', '=', 'property_user.property_id')
+            ->where('property_user.user_id', $targetId)
+            ->where('properties.company_id', $companyId)
+            ->where('property_user.status', 'active')
+            ->pluck('property_user.property_id')->push($propertyId)->unique()->sort()->values()->all();
+
+        $lock = DB::getDriverName() === 'pgsql' ? 'for no key update' : true;
+        $locked = DB::table('properties')->whereIn('id', $ids)->where('company_id', $companyId)
+            ->orderBy('id')->lock($lock)->pluck('id')->all();
+        [$target, $current] = $this->lockScopedTarget($targetId, $propertyId);
+        if ($current->company_id !== $companyId || ! in_array($propertyId, $locked, true)) {
+            abort(409, 'MEMBERSHIP_SCOPE_CHANGED_RETRY');
+        }
+
+        return [$target, $current, $locked];
+    }
+
+    private function lockMembershipRows(User $target, Property $property, array $lockedProperties, bool $activePropertiesOnly): \Illuminate\Support\Collection
+    {
+        $query = DB::table('property_user')
+            ->join('properties', 'properties.id', '=', 'property_user.property_id')
+            ->where('property_user.user_id', $target->id)
+            ->where('properties.company_id', $property->company_id)
+            ->where('property_user.status', 'active');
+        // The preflight may be stale. Never acquire an additional Property
+        // after the user lock; reject the entire transaction instead.
+        if ((clone $query)->whereNotIn('property_user.property_id', $lockedProperties)->exists()) {
+            abort(409, 'MEMBERSHIP_SCOPE_CHANGED_RETRY');
+        }
+        if ($activePropertiesOnly) {
+            $query->where('properties.is_active', true)->whereNull('properties.deleted_at');
+        }
+
+        $memberships = $query->lock(DB::getDriverName() === 'pgsql' ? 'for update of property_user' : true)
+            ->get(['property_user.property_id', 'property_user.is_default']);
+        if ($memberships->contains(fn ($membership) => ! in_array($membership->property_id, $lockedProperties, true))) {
+            abort(409, 'MEMBERSHIP_SCOPE_CHANGED_RETRY');
+        }
+
+        return $memberships;
     }
 
     private function lockScopedTarget(string $targetId, string $propertyId, bool $withTrashed = false): array

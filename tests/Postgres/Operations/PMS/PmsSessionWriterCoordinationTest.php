@@ -34,7 +34,7 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
             DB::purge('pgsql');
             $this->assertSame(0, Artisan::call('migrate', ['--force' => true, '--no-interaction' => true]), Artisan::output());
             $proof = [];
-            foreach ([['all', 'web'], ['all', 'api'], ['one', 'web'], ['one', 'api']] as [$mode, $channel]) {
+            foreach ([['all', 'web'], ['all', 'api'], ['one', 'web'], ['one', 'api'], ['membership', 'web'], ['membership', 'api'], ['activate', 'web']] as [$mode, $channel]) {
                 foreach (['pms', 'revoker'] as $first) {
                     $property = $this->createProperty($this->createCompany());
                     $actor = $this->createPropertyAdmin($property);
@@ -48,9 +48,31 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
                         'end_at' => CarbonImmutable::now('UTC')->addDays(3)->format('Y-m-d H:i:s'),
                         'notes' => 'Before F3',
                     ]);
-                    $proof[] = $this->race($database, $dir, $property->id, $property->company_id, $actor->id, $block->id, $mode, $channel, $first);
+                    $adminId = $actor->id;
+                    $targetId = $actor->id;
+                    $replacementId = null;
+                    if (in_array($mode, ['membership', 'activate'], true)) {
+                        $adminId = $this->createPropertyAdmin($property)->id;
+                        $replacement = $this->createProperty($property->company);
+                        if ($mode === 'activate') {
+                            $target = \Database\Factories\UserFactory::new()->withProperty($property)->create(['is_active' => false]);
+                        } else {
+                            $target = $actor;
+                        }
+                        $targetId = $target->id;
+                        $target->properties()->attach($replacement->id, ['is_default' => false, 'status' => 'active', 'joined_at' => now()]);
+                        $replacementId = $replacement->id;
+                    }
+                    if ($mode === 'membership') {
+                        $permission = \Modules\Foundation\Authorization\Models\Permission::query()->firstOrCreate(['name' => 'fixture.lifecycle.direct', 'guard_name' => 'web']);
+                        foreach ([$property->id, $replacementId] as $permissionProperty) {
+                            DB::table('model_has_permissions')->insert(['permission_id' => $permission->id, 'model_id' => $actor->id, 'model_type' => $actor->getMorphClass(), 'property_id' => $permissionProperty]);
+                        }
+                    }
+                    $proof[] = $this->race($database, $dir, $property->id, $property->company_id, $actor->id, $block->id, $mode, $channel, $first, $adminId, $targetId, $replacementId);
                 }
             }
+            $proof[] = $this->scopeGrowthProbe();
             $out = getenv('IVORQ_D04_C1_PROOF_OUTPUT');
             if (is_string($out) && $out !== '') {
                 file_put_contents($out, json_encode($proof, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
@@ -69,7 +91,7 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
         }
     }
 
-    private function race(string $database, string $dir, string $property, string $company, string $actor, string $block, string $mode, string $channel, string $first): array
+    private function race(string $database, string $dir, string $property, string $company, string $actor, string $block, string $mode, string $channel, string $first, string $adminId, string $targetId, ?string $replacementId): array
     {
         $prefix = $dir.'/'.$mode.'-'.$channel.'-'.$first;
         $processes = [];
@@ -80,7 +102,7 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
             foreach (['pms', 'revoker'] as $role) {
                 $p = $prefix.'-'.$role;
                 $c[$role] = ['database' => $database, 'property_id' => $property, 'company_id' => $company,
-                    'actor_id' => $actor, 'block_id' => $block, 'mode' => $mode, 'channel' => $channel,
+                    'actor_id' => $role === 'pms' ? $actor : $adminId, 'target_id' => $targetId, 'replacement_id' => $replacementId, 'block_id' => $block, 'mode' => $mode, 'channel' => $channel,
                     'role' => $role, 'hold' => $role === $first, 'ready' => $p.'-ready.json', 'go' => $p.'-go',
                     'held' => $p.'-held.json', 'continue' => $p.'-continue', 'result' => $p.'-result.json',
                     'target_ready' => $prefix.'-pms-ready.json'];
@@ -97,13 +119,17 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
             $this->assertNotSame($ready['pms']['credential_id'], $ready['revoker']['credential_id']);
             $credential = DB::table('user_sessions')->where('id', $ready['pms']['credential_id'])->sole();
             $this->assertSame($channel, $credential->channel);
+            if ($mode === 'membership') {
+                $this->assertGreaterThan(0, DB::table('model_has_roles')->where('model_id', $actor)->where('property_id', $property)->count());
+                $this->assertSame(2, DB::table('model_has_permissions')->where('model_id', $actor)->count());
+            }
             $second = $first === 'pms' ? 'revoker' : 'pms';
             touch($c[$first]['go']);
             $gate = $this->awaitFile($c[$first]['held']);
             $this->assertSame($ready[$first]['pg_pid'], $gate['pg_pid']);
             $this->assertGreaterThan(0, $gate['transaction_level']);
             $this->assertStringContainsString(
-                $first === 'pms' ? 'from "room_blocks"' : ($mode === 'all' ? 'from "users"' : 'from "user_sessions"'),
+                $first === 'pms' ? 'from "room_blocks"' : ($mode === 'one' ? 'from "user_sessions"' : 'from "users"'),
                 strtolower($gate['sql']),
             );
             $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
@@ -112,9 +138,10 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
             $observed = $this->blocking($ready[$second]['pg_pid'], $ready[$first]['pg_pid']);
             // The lock must be on the targeted identity/session row, not a
             // late security audit INSERT (the incidental F3 ordering).
-            $expectedTable = $mode === 'all' ? 'users' : 'user_sessions';
+            $lifecycle = in_array($mode, ['membership', 'activate'], true);
+            $expectedTable = $lifecycle ? 'properties' : ($mode === 'all' ? 'users' : 'user_sessions');
             $this->assertStringContainsString('from "'.$expectedTable.'"', strtolower($observed->query));
-            $this->assertStringContainsString($second === 'pms' ? 'for no key update' : 'for update', strtolower($observed->query));
+            $this->assertStringContainsString($lifecycle || $second === 'pms' ? 'for no key update' : 'for update', strtolower($observed->query));
             $this->assertFileDoesNotExist($c[$second]['result']);
             $this->assertSame($before, (array) DB::table('room_blocks')->where('id', $block)->sole());
             $this->assertTrue(DB::table('user_sessions')->where('id', $credential->id)->exists());
@@ -123,10 +150,10 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
             $pms = $this->awaitFile($c['pms']['result']);
             $revoked = $this->awaitFile($c['revoker']['result']);
             $this->assertTrue($revoked['ok'], json_encode($revoked));
-            if ($first === 'pms') {
+            if ($first === 'pms' || $mode === 'activate') {
                 $this->assertTrue($pms['ok'], json_encode($pms));
                 $this->assertSame('F3 fixture amended', DB::table('room_blocks')->where('id', $block)->value('notes'));
-                $disposition = 'PMS_COMMITTED_BEFORE_WAITING_REVOCATION';
+                $disposition = $mode === 'activate' ? 'ACTIVATION_AND_PMS_SERIALIZED' : 'PMS_COMMITTED_BEFORE_WAITING_REVOCATION';
             } else {
                 $this->assertFalse($pms['ok'], json_encode($pms));
                 $this->assertSame(403, $pms['http_status'] ?? null);
@@ -134,21 +161,46 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
                 $this->assertSame($auditBefore, DB::table('audit_logs')->where('property_id', $property)->where('event', 'like', 'pms\_%')->count());
                 $disposition = 'REVOCATION_COMMITTED_BEFORE_DENIED_PMS';
             }
-            if ($mode === 'one') {
-                $this->assertFalse($revoked['revoked_current']);
-                $this->assertSame($ready['pms']['auth_epoch'], (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+            if ($mode === 'membership' || $mode === 'activate') {
+                $this->assertTrue((bool) DB::table('users')->where('id', $targetId)->value('is_active'));
+                $this->assertSame(1, DB::table('property_user')->where('user_id', $targetId)->where('status', 'active')->where('is_default', true)->count());
                 $this->assertTrue(DB::table('user_sessions')->where('id', $ready['revoker']['credential_id'])->exists());
+                if ($mode === 'membership') {
+                    $this->assertSame($ready['pms']['auth_epoch'] + 1, (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+                    $this->assertFalse(DB::table('user_sessions')->where('id', $credential->id)->exists());
+                    if ($credential->token_id !== null) {
+                        $this->assertFalse(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
+                    }
+                    $this->assertDatabaseHas('property_user', ['user_id' => $targetId, 'property_id' => $property, 'status' => 'inactive', 'is_default' => false]);
+                    $this->assertDatabaseHas('property_user', ['user_id' => $targetId, 'property_id' => $replacementId, 'status' => 'active', 'is_default' => true]);
+                    $this->assertSame(0, DB::table('model_has_roles')->where('model_id', $actor)->where('property_id', $property)->count());
+                    $this->assertSame(0, DB::table('model_has_permissions')->where('model_id', $actor)->where('property_id', $property)->count());
+                    $this->assertSame(1, DB::table('model_has_permissions')->where('model_id', $actor)->where('property_id', $replacementId)->count());
+                    $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $targetId)->where('actor_user_id', $adminId)->where('event_type', 'PROPERTY_MEMBERSHIP_REMOVED')->count());
+                    $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $targetId)->where('event_type', 'SESSIONS_REVOKED')->where('reason_code', 'MEMBERSHIP_CHANGED')->count());
+                } else {
+                    $this->assertSame($ready['pms']['auth_epoch'], (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+                    $this->assertTrue(DB::table('user_sessions')->where('id', $credential->id)->exists());
+                    $this->assertDatabaseHas('property_user', ['user_id' => $targetId, 'property_id' => $property, 'status' => 'active', 'is_default' => true]);
+                    $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $targetId)->where('actor_user_id', $adminId)->where('event_type', 'USER_REACTIVATED')->count());
+                }
+            } else {
+                if ($mode === 'one') {
+                    $this->assertFalse($revoked['revoked_current']);
+                    $this->assertSame($ready['pms']['auth_epoch'], (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+                    $this->assertTrue(DB::table('user_sessions')->where('id', $ready['revoker']['credential_id'])->exists());
+                }
+                $this->assertFalse(DB::table('user_sessions')->where('id', $credential->id)->exists());
+                if ($credential->token_id !== null) {
+                    $this->assertFalse(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
+                }
+                if ($mode === 'all') {
+                    $this->assertSame($ready['pms']['auth_epoch'] + 1, (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
+                    $this->assertFalse(DB::table('user_sessions')->where('id', $ready['revoker']['credential_id'])->exists());
+                }
+                $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $actor)
+                    ->where('event_type', $mode === 'all' ? 'SESSIONS_REVOKED' : 'SESSION_REVOKED')->count());
             }
-            $this->assertFalse(DB::table('user_sessions')->where('id', $credential->id)->exists());
-            if ($credential->token_id !== null) {
-                $this->assertFalse(DB::table('personal_access_tokens')->where('id', $credential->token_id)->exists());
-            }
-            if ($mode === 'all') {
-                $this->assertSame($ready['pms']['auth_epoch'] + 1, (int) DB::table('users')->where('id', $actor)->value('auth_epoch'));
-                $this->assertFalse(DB::table('user_sessions')->where('id', $ready['revoker']['credential_id'])->exists());
-            }
-            $this->assertSame(1, DB::table('identity_security_events')->where('subject_user_id', $actor)
-                ->where('event_type', $mode === 'all' ? 'SESSIONS_REVOKED' : 'SESSION_REVOKED')->count());
             return ['mode' => $mode, 'channel' => $channel, 'pms_backend' => $ready['pms']['pg_pid'],
                 'revoker_backend' => $ready['revoker']['pg_pid'], 'first' => $first, 'first_held' => $gate['sql'], 'disposition' => $disposition,
                 'observed_block' => $observed === null ? null : (array) $observed,
@@ -165,6 +217,62 @@ class PmsSessionWriterCoordinationTest extends PostgresTestCase
                     proc_close($process);
                 }
             }
+        }
+    }
+
+    /** A separate committed fixture write between preflight and the first Property lock. */
+    private function scopeGrowthProbe(): array
+    {
+        $company = $this->createCompany();
+        $property = $this->createProperty($company);
+        $replacement = $this->createProperty($company);
+        $new = $this->createProperty($company);
+        $actor = $this->createPropertyAdmin($property);
+        $target = $this->createPropertyAdmin($property);
+        $target->properties()->attach($replacement->id, ['is_default' => false, 'status' => 'active', 'joined_at' => now()]);
+        $beforeEpoch = $target->fresh()->auth_epoch;
+        config()->set('database.connections.scope_fixture', config('database.connections.pgsql'));
+        $injected = false;
+        $enabled = true;
+        $sqls = [];
+        DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use (&$enabled, &$injected, &$sqls, $target, $new): void {
+            if (! $enabled || $query->connectionName !== 'pgsql') {
+                return;
+            }
+            $sql = strtolower($query->sql);
+            if (str_contains($sql, 'for no key update') || str_contains($sql, 'for update')) {
+                $sqls[] = $sql;
+            }
+            if (! $injected && str_contains($sql, 'select "property_user"."property_id"')
+                && in_array($target->id, $query->bindings, true)) {
+                $injected = true;
+                DB::connection('scope_fixture')->table('property_user')->insert([
+                    'property_id' => $new->id, 'user_id' => $target->id, 'status' => 'active',
+                    'is_default' => false, 'joined_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+        try {
+            try {
+                app(\Modules\Foundation\User\Services\UserLifecycleService::class)
+                    ->removeMembership($actor, $target->id, $property->id, $replacement->id);
+                $this->fail('Expanded membership scope was accepted');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+                $this->assertSame(409, $exception->getStatusCode());
+                $this->assertSame('MEMBERSHIP_SCOPE_CHANGED_RETRY', $exception->getMessage());
+            }
+            $this->assertTrue($injected);
+            $this->assertCount(2, $sqls);
+            $this->assertStringContainsString('order by "id" asc for no key update', $sqls[0]);
+            $this->assertStringContainsString('from "users"', $sqls[1]);
+            $this->assertSame($beforeEpoch, $target->fresh()->auth_epoch);
+            $this->assertSame(3, DB::table('property_user')->where('user_id', $target->id)->where('status', 'active')->count());
+            $this->assertDatabaseHas('property_user', ['user_id' => $target->id, 'property_id' => $property->id, 'is_default' => true, 'status' => 'active']);
+            $this->assertSame(0, DB::table('identity_security_events')->where('subject_user_id', $target->id)->count());
+            return ['mode' => 'scope_growth_fixture', 'disposition' => '409_NO_MUTATION', 'ordered_lock_sql' => $sqls];
+        } finally {
+            $enabled = false;
+            DB::purge('scope_fixture');
         }
     }
 

@@ -12,6 +12,7 @@ use Modules\Foundation\Authentication\Services\AuthService;
 use Modules\Foundation\Authentication\Services\SessionGovernanceService;
 use Modules\Foundation\Authentication\Services\TokenService;
 use Modules\Foundation\User\Models\User;
+use Modules\Foundation\User\Services\UserLifecycleService;
 use Modules\Operations\PMS\Services\RoomBlockService;
 use Shared\Services\CurrentPropertyService;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -88,7 +89,9 @@ try {
             && str_contains($sql, 'for update') && in_array($c['block_id'], $q->bindings, true);
         $revoke = $c['role'] === 'revoker' && str_contains($sql, 'for update')
             && (($c['mode'] === 'all' && str_contains($sql, 'from "users"'))
-                || ($c['mode'] === 'one' && str_contains($sql, 'from "user_sessions"')));
+                || ($c['mode'] === 'one' && str_contains($sql, 'from "user_sessions"'))
+                || (in_array($c['mode'], ['membership', 'activate'], true) && str_contains($sql, 'from "users"')
+                    && in_array($c['target_id'], $q->bindings, true)));
         if ($pms || $revoke) {
             $captured = true;
             $write($c['held'], ['pg_pid' => $pid, 'sql' => $q->sql, 'transaction_level' => DB::transactionLevel()]);
@@ -103,6 +106,10 @@ try {
     } else {
         if ($c['mode'] === 'all') {
             app(AuthService::class)->logoutAllDevices($actor);
+        } elseif ($c['mode'] === 'membership') {
+            app(UserLifecycleService::class)->removeMembership($actor, $c['target_id'], $c['property_id'], $c['replacement_id']);
+        } elseif ($c['mode'] === 'activate') {
+            app(UserLifecycleService::class)->activate($actor, $c['target_id'], $c['property_id']);
         } else {
             $target = json_decode(file_get_contents($c['target_ready']), true, 512, JSON_THROW_ON_ERROR);
             $result['revoked_current'] = app(SessionGovernanceService::class)
