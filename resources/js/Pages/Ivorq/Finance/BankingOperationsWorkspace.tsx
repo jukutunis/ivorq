@@ -17,7 +17,6 @@ import Button from '../../../Components/Ivorq/primitives/Button';
 import Icon from '../../../Components/Ivorq/primitives/Icon';
 import StatusBadge from '../../../Components/Ivorq/primitives/StatusBadge';
 
-declare const route: any;
 
 interface BankAccount {
   id: string;
@@ -254,7 +253,7 @@ export default function BankingOperationsWorkspace({ bank_accounts, statement_li
 
   const submitExecute = (event: React.FormEvent) => {
     event.preventDefault();
-    executeForm.post(route('finance.banking.bank-payment-execute.execute'), {
+    executeForm.post('/finance/banking/bank-payment-execute', {
       preserveScroll: true,
       onSuccess: () => {
         setShowExecuteForm(false);
@@ -265,7 +264,7 @@ export default function BankingOperationsWorkspace({ bank_accounts, statement_li
 
   const submitReconcile = (event: React.FormEvent) => {
     event.preventDefault();
-    reconcileForm.post(route('finance.banking.bank-reconciliation.reconcile'), {
+    reconcileForm.post('/finance/banking/bank-reconciliation', {
       preserveScroll: true,
       onSuccess: () => {
         setShowReconcileForm(false);
@@ -278,7 +277,7 @@ export default function BankingOperationsWorkspace({ bank_accounts, statement_li
     <div className="workspace">
       <WorkspaceHeader title="Banking Operations">
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Link href={route('finance.payables.cashbook-evidence.index')} preserveScroll className="btn btn-secondary">
+          <Link href={'/finance/payables/cashbook-evidence'} preserveScroll className="btn btn-secondary">
             <Icon name="file-text" /> Cashbook Evidence
           </Link>
           {canExecuteBank && hasExecutionContext && (
