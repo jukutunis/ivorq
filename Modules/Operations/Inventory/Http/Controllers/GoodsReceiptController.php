@@ -29,12 +29,12 @@ class GoodsReceiptController extends Controller
         private readonly SensitiveActionConfirmationService $confirmationService,
     ) {}
 
-    public function index(): InertiaResponse
+    public function index(Request $request): InertiaResponse
     {
-        if (! auth()->user()->hasPermissionTo('inventory.purchasing.goods-receipt.receive')
-            && ! auth()->user()->hasPermissionTo('inventory.ledger.view')) {
-            abort(403, 'Unauthorized.');
-        }
+        $actor = $request->user();
+        $canReceive = $actor?->checkPermissionTo('inventory.purchasing.goods-receipt.receive') === true;
+        $canViewLedger = $actor?->checkPermissionTo('inventory.ledger.view') === true;
+        abort_unless($canReceive || $canViewLedger, 403, 'Unauthorized.');
 
         $approvedPos = PurchaseOrder::query()
             ->join(
@@ -60,9 +60,19 @@ class GoodsReceiptController extends Controller
             ->take(25)
             ->get();
 
+        // Only select from the already-authorized controlled-source list.
+        // Untrusted query values never trigger a second lookup, broaden scope,
+        // expose a foreign ID, or start a receipt.
+        $query = $request->query->all();
+        $handoffRequested = array_key_exists('purchase_order_id', $query);
+        $requested = $query['purchase_order_id'] ?? null;
+        $focusedPurchaseOrderId = is_string($requested)
+            && $approvedPos->contains(fn (PurchaseOrder $order): bool => (string) $order->id === $requested)
+            ? $requested
+            : null;
+
         $confirmationExists = false;
-        $actor = auth()->user();
-        if ($actor) {
+        if ($canReceive && $actor) {
             $confirmationExists = $this->confirmationService->hasValidConfirmation(
                 $actor,
                 'inventory-goods-receipt-posting',
@@ -75,6 +85,9 @@ class GoodsReceiptController extends Controller
             'approvedPos' => $approvedPos,
             'recentReceipts' => $recentReceipts,
             'confirmationExists' => $confirmationExists,
+            'canReceive' => $canReceive,
+            'handoffRequested' => $handoffRequested,
+            'focusedPurchaseOrderId' => $focusedPurchaseOrderId,
         ]);
     }
 

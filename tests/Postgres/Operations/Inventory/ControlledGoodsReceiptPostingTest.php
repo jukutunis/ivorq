@@ -467,12 +467,23 @@ class ControlledGoodsReceiptPostingTest extends PostgresTestCase
 
         $this->assertTrue($this->receiver->fresh()->hasPermissionTo('inventory.purchasing.goods-receipt.receive'));
 
-        $this->actingAs($this->receiver)
-            ->withSession([
-                'current_property_id' => $this->property->id,
-                'active_property_id' => $this->property->id,
-            ])
-            ->get(route('operations.inventory.goods-receipts.index'))
+        // Exercise the real authenticated web-session boundary, not a
+        // fabricated property/session assertion. The existing projection
+        // assertions below remain unchanged.
+        config(['inertia.pages.paths' => [resource_path('js/Pages')]]);
+        $this->receiver->forceFill(['email_verified_at' => now(), 'is_active' => true])->save();
+        auth()->forgetGuards();
+        app(CurrentPropertyService::class)->clear();
+        $login = $this->withSession(['login.tenant_id' => $this->companyId])->post('/login', [
+            'email' => $this->receiver->email,
+            'password' => 'password',
+        ]);
+        $login->assertRedirect('/frontdesk');
+        $this->withCookie(config('session.cookie'), $login->getCookie(config('session.cookie'))->getValue())->withCredentials();
+        auth()->forgetGuards();
+        app(CurrentPropertyService::class)->clear();
+
+        $this->get(route('operations.inventory.goods-receipts.index'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Operations/Inventory/GoodsReceiptWorkspace')

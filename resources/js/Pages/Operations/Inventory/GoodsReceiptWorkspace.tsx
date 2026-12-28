@@ -1,6 +1,6 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface Vendor {
     id: string;
@@ -34,6 +34,7 @@ interface PurchaseOrderLine {
 interface PurchaseOrder {
     id: string;
     property_id: string;
+    po_no: string;
     vendor_id: string;
     vendor: Vendor | null;
     status: string;
@@ -72,9 +73,12 @@ interface Props {
     approvedPos: PurchaseOrder[];
     recentReceipts: GoodsReceipt[];
     confirmationExists: boolean;
+    canReceive: boolean;
+    handoffRequested: boolean;
+    focusedPurchaseOrderId: string | null;
 }
 
-export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, confirmationExists }: Props) {
+export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, confirmationExists, canReceive, handoffRequested, focusedPurchaseOrderId }: Props) {
     const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
     const [showCreateForm, setShowCreateForm] = useState(false);
 
@@ -89,6 +93,7 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
     });
 
     const selectPO = (po: PurchaseOrder) => {
+        if (!canReceive) return;
         setSelectedPO(po);
         form.setData('purchase_order_id', po.id);
         form.setData('lines', po.lines.map(l => ({
@@ -108,6 +113,7 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
+        if (!canReceive) return;
         form.post('/operations/inventory/goods-receipts', {
             onSuccess: () => {
                 setShowCreateForm(false);
@@ -119,6 +125,13 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
     const receivingPos = approvedPos.filter(po =>
         po.status === 'APPROVED' || po.status === 'ISSUED' || po.status === 'PARTIALLY_RECEIVED'
     );
+
+    const focusedPO = receivingPos.find(po => po.id === focusedPurchaseOrderId);
+    useEffect(() => {
+        if (focusedPO) {
+            document.getElementById('receiving-po-' + focusedPO.id)?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [focusedPO?.id]);
 
     return (
         <AppLayout>
@@ -133,8 +146,13 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                 </div>
             </div>
 
+            {handoffRequested && <div role="status" className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                {focusedPO ? <>Selected purchase order: <strong>{focusedPO.po_no || focusedPO.id.slice(-8)}</strong>. No receipt has been created.</> : 'Requested purchase order is unavailable in the current controlled receiving list.'}
+            </div>}
+            {!canReceive && <p role="status" className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600">Read-only access. Creating or posting receipts requires receiving permission.</p>}
+
             {/* Sensitive Confirmation Status */}
-            <div className={`px-4 py-3 rounded-lg mb-6 text-sm ${confirmationExists ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+            {canReceive && <div className={`px-4 py-3 rounded-lg mb-6 text-sm ${confirmationExists ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
                 {confirmationExists
                     ? 'Sensitive confirmation active. You may post receipts.'
                     : (
@@ -145,7 +163,7 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                             </Link>
                         </span>
                     )}
-            </div>
+            </div>}
 
             {/* Approved POs Ready to Receive */}
             <div className="bg-white rounded-lg shadow overflow-hidden mb-8">
@@ -172,8 +190,8 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                             </thead>
                             <tbody className="divide-y divide-gray-100">
                                 {receivingPos.map(po => (
-                                    <tr key={po.id} className="hover:bg-gray-50">
-                                        <td className="px-6 py-3 font-medium text-gray-900">{po.id.slice(-8)}</td>
+                                    <tr key={po.id} id={'receiving-po-' + po.id} data-handoff-selected={focusedPO?.id === po.id ? 'true' : undefined} className={focusedPO?.id === po.id ? 'bg-blue-50' : 'hover:bg-gray-50'}>
+                                        <td className="px-6 py-3 font-medium text-gray-900">{po.po_no || po.id.slice(-8)}{focusedPO?.id === po.id && <span className="mt-1 block text-xs text-blue-700">Handoff selected</span>}</td>
                                         <td className="px-6 py-3 text-gray-600">{po.vendor?.name ?? '—'}</td>
                                         <td className="px-6 py-3">
                                             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">
@@ -182,12 +200,12 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                                         </td>
                                         <td className="px-6 py-3 text-right text-gray-600">{po.lines.length}</td>
                                         <td className="px-6 py-3 text-center">
-                                            <button
+                                            {canReceive ? <button
                                                 onClick={() => selectPO(po)}
                                                 className="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700"
                                             >
                                                 Receive
-                                            </button>
+                                            </button> : <span className="text-xs text-gray-500">Read only</span>}
                                         </td>
                                     </tr>
                                 ))}
@@ -198,11 +216,11 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
             </div>
 
             {/* Create Receipt Form */}
-            {showCreateForm && selectedPO && (
+            {canReceive && showCreateForm && selectedPO && (
                 <div className="bg-white rounded-lg shadow overflow-hidden mb-8 border-2 border-blue-200">
                     <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
                         <h2 className="text-sm font-semibold text-gray-700">
-                            Create Goods Receipt — PO {selectedPO.id.slice(-8)}
+                            Create Goods Receipt — PO {selectedPO.po_no || selectedPO.id.slice(-8)}
                         </h2>
                         <button onClick={() => setShowCreateForm(false)} className="text-gray-400 hover:text-gray-600">
                             Cancel

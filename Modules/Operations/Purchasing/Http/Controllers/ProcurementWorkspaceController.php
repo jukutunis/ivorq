@@ -30,6 +30,10 @@ class ProcurementWorkspaceController extends Controller
         $canViewRequests = $actor->can('purchasing.purchase-request.view');
         $canViewOrders = $actor->can('purchasing.purchase-order.view');
         abort_unless($canViewVendors || $canViewRequests || $canViewOrders, 403, 'Procurement workspace permission is required.');
+        // Reflect the destination's existing read boundary; this is not a
+        // new permission, source eligibility decision, or receiving grant.
+        $canOpenReceiving = $actor->checkPermissionTo('inventory.purchasing.goods-receipt.receive')
+            || $actor->checkPermissionTo('inventory.ledger.view');
 
         $property = Property::query()
             ->whereKey($currentProperty->resolveOrFail())
@@ -65,15 +69,16 @@ class ProcurementWorkspaceController extends Controller
                 ->latest()
                 ->limit(150)
                 ->get()
-                ->map(function (PurchaseOrder $order): PurchaseOrder {
+                ->map(function (PurchaseOrder $order) use ($canOpenReceiving): PurchaseOrder {
+                    $eligibleSource = in_array($order->status, [
+                        PurchaseOrderStatusEnum::Approved,
+                        PurchaseOrderStatusEnum::Issued,
+                        PurchaseOrderStatusEnum::PartiallyReceived,
+                    ], true) && $order->getAttribute('receipt_source_type') === ReceiptSourceType::InventoryGoodsReceipt->value;
+                    $order->setAttribute('receiving_eligible', $eligibleSource);
                     $order->setAttribute(
                         'receiving_url',
-                        in_array($order->status, [
-                            PurchaseOrderStatusEnum::Approved,
-                            PurchaseOrderStatusEnum::Issued,
-                            PurchaseOrderStatusEnum::PartiallyReceived,
-                        ], true)
-                            && $order->getAttribute('receipt_source_type') === ReceiptSourceType::InventoryGoodsReceipt->value
+                        $eligibleSource && $canOpenReceiving
                             ? route('operations.inventory.goods-receipts.index', ['purchase_order_id' => $order->id])
                             : null
                     );
@@ -106,6 +111,7 @@ class ProcurementWorkspaceController extends Controller
                 'vendor_view' => $canViewVendors,
                 'request_view' => $canViewRequests,
                 'order_view' => $canViewOrders,
+                'receiving_workspace_view' => $canOpenReceiving,
                 'vendor_create' => $actor->can('purchasing.vendor.create'),
                 'vendor_edit' => $actor->can('purchasing.vendor.edit'),
                 'vendor_approve' => $actor->can('purchasing.vendor.approve'),

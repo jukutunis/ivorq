@@ -1,0 +1,186 @@
+<?php
+
+namespace Tests\Postgres\Operations\Purchasing;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Modules\Foundation\Authorization\Models\Permission;
+use Modules\Foundation\Property\Models\Company;
+use Modules\Foundation\Property\Models\Property;
+use Modules\Foundation\User\Models\User;
+use Modules\Operations\Purchasing\Enums\PurchaseOrderStatusEnum;
+use Modules\Operations\Purchasing\Enums\PurchaseRequestStatusEnum;
+use Modules\Operations\Purchasing\Models\PurchaseOrder;
+use Modules\Operations\Purchasing\Models\PurchaseRequest;
+use Modules\Operations\Purchasing\Models\Vendor;
+use Modules\Operations\Purchasing\Models\VendorCategory;
+use Shared\Services\CurrentPropertyService;
+use Tests\Feature\Foundation\Concerns\CreatesFoundationData;
+use Tests\PostgresTestCase;
+
+class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
+{
+    use CreatesFoundationData, RefreshDatabase;
+
+    private function createActor(Property $property, string $email): User
+    {
+        $actor = User::create([
+            'name' => 'Synthetic receiving actor',
+            'email' => $email,
+            'password' => 'password',
+            'is_active' => true,
+            'email_verified_at' => now(),
+        ]);
+        $actor->properties()->attach($property->id, ['is_default' => true, 'status' => 'active', 'joined_at' => now()]);
+        return $actor;
+    }
+
+    private function orders(Property $property, User $actor, string $prefix): array
+    {
+        app(CurrentPropertyService::class)->setPropertyId($property->id);
+        setPermissionsTeamId($property->id);
+        $department = $this->createDepartment($property);
+        $category = VendorCategory::create(['property_id' => $property->id, 'category_code' => $prefix, 'name' => 'Synthetic category '.$prefix]);
+        $vendor = Vendor::create(['company_id' => $property->company_id, 'vendor_category_id' => $category->id, 'vendor_code' => $prefix, 'name' => 'Synthetic vendor '.$prefix, 'is_active' => true, 'is_approved' => true]);
+        $orders = [];
+        foreach ([
+            'controlled' => [PurchaseOrderStatusEnum::PartiallyReceived, 'inventory_goods_receipt'],
+            'legacy' => [PurchaseOrderStatusEnum::Approved, 'legacy_receiving_document'],
+            'pending' => [PurchaseOrderStatusEnum::PendingReview, 'inventory_goods_receipt'],
+        ] as $kind => [$status, $source]) {
+            $pr = PurchaseRequest::create([
+                'property_id' => $property->id, 'department_id' => $department->id,
+                'requester_id' => $actor->id, 'request_no' => 'PR-'.$prefix.'-'.$kind,
+                'required_date' => now()->addWeek(), 'status' => PurchaseRequestStatusEnum::Approved,
+            ]);
+            $po = PurchaseOrder::create([
+                'property_id' => $property->id, 'vendor_id' => $vendor->id, 'purchase_request_id' => $pr->id,
+                'po_no' => 'PO-'.$prefix.'-'.$kind, 'issue_date' => now(), 'expected_delivery_date' => now()->addWeek(),
+                'created_by' => $actor->id, 'status' => $status,
+            ]);
+            DB::table('purchase_order_receipt_source_authorities')->insert([
+                'id' => (string) Str::ulid(), 'property_id' => $property->id, 'purchase_order_id' => $po->id,
+                'source_type' => $source, 'binding_reason' => 'isolated_handoff_projection_test',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $orders[$kind] = $po;
+        }
+        return $orders;
+    }
+
+    private function fixture(array $additionalPermissions = []): array
+    {
+        $company = $this->createCompany();
+        $property = $this->createProperty($company);
+        $actor = $this->createActor($property, 'f28-local@example.test');
+        app(CurrentPropertyService::class)->setPropertyId($property->id);
+        setPermissionsTeamId($property->id);
+        foreach (['purchasing.purchase-order.view', ...$additionalPermissions] as $permission) {
+            $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+        $local = $this->orders($property, $actor, 'LOCAL');
+        // Distinct property within the same company must also remain inaccessible.
+        $foreign = $this->createProperty($company);
+        $foreignOrders = $this->orders($foreign, $this->createActor($foreign, 'f28-foreign@example.test'), 'FOREIGN');
+        $this->clearContext();
+        return [$company, $actor, $local, $foreignOrders];
+    }
+
+    private function clearContext(): void
+    {
+        auth()->forgetGuards();
+        app(CurrentPropertyService::class)->clear();
+    }
+
+    private function login(Company $company, User $actor): void
+    {
+        $login = $this->withSession(['login.tenant_id' => $company->id])->post('/login', [
+            'email' => $actor->email, 'password' => 'password',
+        ]);
+        $login->assertRedirect('/frontdesk');
+        $this->withCookie(config('session.cookie'), $login->getCookie(config('session.cookie'))->getValue())->withCredentials();
+        $this->clearContext();
+    }
+
+    private function procurementProjection(): array
+    {
+        $this->clearContext();
+        $response = $this->get('/operations/procurement')->assertOk()->assertInertia();
+        return [$response->inertiaProps('abilities'), collect($response->inertiaProps('purchaseOrders'))->keyBy('id')];
+    }
+
+    private function destination(array $query = [])
+    {
+        $this->clearContext();
+        return $this->get('/operations/inventory/goods-receipts'.($query ? '?'.http_build_query($query) : ''));
+    }
+
+    public function test_order_reader_without_receiving_permission_keeps_source_projection_but_no_link(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture();
+        $this->login($company, $actor);
+        [$abilities, $rows] = $this->procurementProjection();
+        $this->assertFalse($abilities['receiving_workspace_view']);
+        $this->assertCount(3, $rows);
+        $this->assertTrue($rows[$local['controlled']->id]['receiving_eligible']);
+        $this->assertNull($rows[$local['controlled']->id]['receiving_url']);
+        foreach (['legacy', 'pending'] as $kind) {
+            $this->assertFalse($rows[$local[$kind]->id]['receiving_eligible']);
+            $this->assertNull($rows[$local[$kind]->id]['receiving_url']);
+        }
+        $this->assertFalse($rows->has($foreign['controlled']->id));
+        $this->destination(['purchase_order_id' => $local['controlled']->id])->assertForbidden();
+        $this->assertDatabaseCount('goods_receipts', 0);
+    }
+
+    public function test_ledger_reader_handoff_highlights_only_existing_scoped_controlled_order_and_cannot_create(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture(['inventory.ledger.view']);
+        $this->login($company, $actor);
+        [$abilities, $rows] = $this->procurementProjection();
+        $this->assertTrue($abilities['receiving_workspace_view']);
+        $id = $local['controlled']->id;
+        $this->assertStringContainsString('purchase_order_id='.$id, $rows[$id]['receiving_url']);
+        $this->assertNull($rows[$local['legacy']->id]['receiving_url']);
+        $this->assertNull($rows[$local['pending']->id]['receiving_url']);
+        $response = $this->destination(['purchase_order_id' => $id])->assertOk()->assertInertia();
+        $this->assertTrue($response->inertiaProps('handoffRequested'));
+        $this->assertSame($id, $response->inertiaProps('focusedPurchaseOrderId'));
+        $this->assertFalse($response->inertiaProps('canReceive'));
+        $this->assertFalse($response->inertiaProps('confirmationExists'));
+        $this->assertSame([$id], array_column($response->inertiaProps('approvedPos'), 'id'));
+        foreach ([$local['legacy']->id, $local['pending']->id, $foreign['controlled']->id, (string) Str::ulid(), ['invalid']] as $requested) {
+            $response = $this->destination(['purchase_order_id' => $requested])->assertOk()->assertInertia();
+            $this->assertTrue($response->inertiaProps('handoffRequested'));
+            $this->assertNull($response->inertiaProps('focusedPurchaseOrderId'));
+            $this->assertSame([$id], array_column($response->inertiaProps('approvedPos'), 'id'));
+            $this->assertStringNotContainsString($foreign['controlled']->po_no, $response->getContent());
+        }
+        // Existing mutation guard must remain authoritative even for a real
+        // authenticated ledger reader with the correct local PO.
+        Permission::findOrCreate('inventory.purchasing.goods-receipt.receive', 'web');
+        $this->clearContext();
+        $this->postJson('/operations/inventory/goods-receipts', ['purchase_order_id' => $id])->assertForbidden();
+        $this->assertDatabaseCount('goods_receipts', 0);
+    }
+
+    public function test_receiver_can_enter_and_selection_is_read_only_until_explicit_action(): void
+    {
+        [$company, $actor, $local] = $this->fixture(['inventory.purchasing.goods-receipt.receive']);
+        $this->login($company, $actor);
+        [$abilities, $rows] = $this->procurementProjection();
+        $this->assertTrue($abilities['receiving_workspace_view']);
+        $id = $local['controlled']->id;
+        $this->assertNotNull($rows[$id]['receiving_url']);
+        $response = $this->destination()->assertOk()->assertInertia();
+        $this->assertFalse($response->inertiaProps('handoffRequested'));
+        $this->assertNull($response->inertiaProps('focusedPurchaseOrderId'));
+        $this->assertTrue($response->inertiaProps('canReceive'));
+        $response = $this->destination(['purchase_order_id' => $id])->assertOk()->assertInertia();
+        $this->assertSame($id, $response->inertiaProps('focusedPurchaseOrderId'));
+        $this->assertTrue($response->inertiaProps('canReceive'));
+        $this->assertFalse($response->inertiaProps('confirmationExists'));
+        $this->assertDatabaseCount('goods_receipts', 0);
+    }
+}
