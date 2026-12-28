@@ -304,6 +304,7 @@ export interface PageProps {
         user: User | null;
         permissions: string[];
     };
+    activeProperty?: { id: string; name: string } | null;
     flash: {
         success: string | null;
         error: string | null;

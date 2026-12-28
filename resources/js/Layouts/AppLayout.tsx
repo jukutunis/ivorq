@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, useRef, useState } from 'react';
 import { PageProps } from '@/Types';
 
 function SectionLabel({ label }: { label: string }) {
@@ -14,7 +14,8 @@ function NavItem({ href, label, active }: { href: string; label: string; active:
     return (
         <Link
             href={href}
-            className={`block px-3 py-1.5 rounded text-sm transition-colors ${
+            aria-current={active ? 'page' : undefined}
+            className={`flex min-h-11 items-center md:block md:min-h-0 px-3 py-1.5 rounded text-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
                 active
                     ? 'bg-blue-50 text-blue-700 font-medium'
                     : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'
@@ -29,7 +30,8 @@ function SubNavItem({ href, label, active }: { href: string; label: string; acti
     return (
         <Link
             href={href}
-            className={`block pl-5 pr-3 py-1.5 rounded text-sm transition-colors ${
+            aria-current={active ? 'page' : undefined}
+            className={`flex min-h-11 items-center md:block md:min-h-0 pl-5 pr-3 py-1.5 rounded text-sm transition-colors focus-visible:outline-2 focus-visible:outline-blue-600 ${
                 active
                     ? 'text-blue-700 font-medium'
                     : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50'
@@ -41,11 +43,19 @@ function SubNavItem({ href, label, active }: { href: string; label: string; acti
 }
 
 export default function AppLayout({ children }: PropsWithChildren) {
-    const { auth, flash } = usePage<PageProps>().props;
-    const currentUrl = usePage().url;
+    const { props: { auth, flash, activeProperty }, url } = usePage<PageProps>();
+    const [mobileOpen, setMobileOpen] = useState(false);
+    const toggleRef = useRef<HTMLButtonElement>(null);
+    const currentPath = url.split(/[?#]/, 1)[0];
+    const rawUser = auth.user as { name?: string | null } | { data?: { name?: string | null } | null } | null;
+    const displayUser = rawUser && 'data' in rawUser ? rawUser.data : rawUser as { name?: string | null } | null;
+    const name = typeof displayUser?.name === 'string' && displayUser.name.trim()
+        ? displayUser.name.trim() : 'Account identity unavailable';
+    const property = typeof activeProperty?.name === 'string' && activeProperty.name.trim()
+        ? activeProperty.name : 'No verified property';
 
-    const is     = (path: string) => currentUrl === path;
-    const starts = (path: string) => currentUrl.startsWith(path);
+    const is     = (path: string) => currentPath === path;
+    const starts = (path: string) => currentPath === path || currentPath.startsWith(path + '/');
 
     const permissions: string[] = auth.permissions ?? [];
     const can = (permission: string): boolean =>
@@ -83,10 +93,43 @@ export default function AppLayout({ children }: PropsWithChildren) {
         can('purchasing.purchase-order.view');
 
     return (
-        <div className="min-h-screen bg-gray-50 flex">
+        <div className="min-h-screen bg-gray-50 grid grid-cols-1 md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-[auto_1fr]">
+
+            {/* The same workspace navigation is a disclosure on small screens. */}
+            <header className="row-start-1 md:col-start-2 min-w-0 bg-white border-b border-gray-200 px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 max-w-full text-sm">
+                    <span className="block text-xs text-gray-500">Active property</span>
+                    <span className="block break-words font-medium text-gray-900" title={property} aria-label={`Active property: ${property}`}>{property}</span>
+                </div>
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 text-sm">
+                    <Link href="/profile" className="min-w-0 break-words text-gray-600 hover:text-gray-900" title={name}>
+                        {name}
+                    </Link>
+                    <Link href="/logout" method="post" as="button" className="min-h-11 text-gray-500 hover:text-gray-900">
+                        Logout
+                    </Link>
+                    <button
+                        ref={toggleRef}
+                        type="button"
+                        aria-expanded={mobileOpen}
+                        aria-controls="legacy-workspace-navigation"
+                        className="md:hidden min-h-11 rounded border border-gray-300 px-3 font-medium text-gray-800 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-600"
+                        onClick={() => setMobileOpen(open => !open)}
+                    >
+                        {mobileOpen ? 'Close workspace menu' : 'Open workspace menu'}
+                    </button>
+                </div>
+            </header>
 
             {/* ── Sidebar ─────────────────────────────────────────────── */}
-            <aside className="hidden md:flex w-56 bg-white border-r border-gray-200 flex-shrink-0 flex-col">
+            <aside id="legacy-workspace-navigation" className={`${mobileOpen ? 'flex' : 'hidden'} md:flex row-start-2 md:col-start-1 md:row-start-1 md:row-span-2 min-w-0 w-full md:w-56 bg-white border-b md:border-b-0 md:border-r border-gray-200 flex-col`}
+                onKeyDown={event => {
+                    if (event.key === 'Escape' && mobileOpen) {
+                        setMobileOpen(false);
+                        toggleRef.current?.focus();
+                    }
+                }}
+            >
                 {/* Brand */}
                 <div className="px-4 py-4 border-b border-gray-200">
                     <Link href="/dashboard" className="font-bold text-gray-900 text-base tracking-tight">
@@ -95,7 +138,13 @@ export default function AppLayout({ children }: PropsWithChildren) {
                 </div>
 
                 {/* Navigation */}
-                <nav className="flex-1 px-2 py-2 overflow-y-auto">
+                <nav aria-label="Workspace navigation" className="flex-1 px-2 py-2 overflow-y-auto max-h-[65vh] md:max-h-none"
+                    onClick={event => {
+                        if (event.target instanceof Element && event.target.closest('a[href]')) {
+                            setMobileOpen(false);
+                        }
+                    }}
+                >
 
                     {/* Foundation */}
                     <SectionLabel label="Foundation" />
@@ -178,24 +227,7 @@ export default function AppLayout({ children }: PropsWithChildren) {
             </aside>
 
             {/* ── Main area ────────────────────────────────────────────── */}
-            <div className="flex-1 flex flex-col min-h-screen overflow-hidden">
-
-                {/* Top bar */}
-                <header className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-end flex-shrink-0">
-                    <div className="flex items-center gap-4 text-sm">
-                        <Link href="/profile" className="text-gray-600 hover:text-gray-900">
-                            {auth.user?.name}
-                        </Link>
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            className="text-gray-500 hover:text-gray-900"
-                        >
-                            Logout
-                        </Link>
-                    </div>
-                </header>
+            <div className="row-start-3 md:row-start-2 md:col-start-2 min-w-0 flex flex-col overflow-hidden">
 
                 {/* Flash messages */}
                 {flash?.success && (
@@ -210,7 +242,7 @@ export default function AppLayout({ children }: PropsWithChildren) {
                 )}
 
                 {/* Content */}
-                <main className="flex-1 px-6 py-8 max-w-7xl w-full">
+                <main className="flex-1 min-w-0 px-3 sm:px-6 py-6 sm:py-8 max-w-7xl w-full">
                     {children}
                 </main>
 
