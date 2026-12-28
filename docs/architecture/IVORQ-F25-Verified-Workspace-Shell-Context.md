@@ -1,0 +1,14 @@
+# IVORQ F25 — Verified workspace shell context
+
+## Scope and contract
+
+- Continue from F24 exact canonical `34ac0e4c6a8f34511aaed3ded815a05b70c82561` (tree `fbb853598ec014984d3097cca157218e2add7d37`). This is presentation/read-only technical work under the existing execution contract, not a new ADR, policy, role, financial, or production activation.
+- The common Inertia `activeProperty` projection returns only `{id, name}` or `null`. Evaluation is lazy, after existing authenticated security establishes `CurrentPropertyService::getExplicitPropertyId()`. It checks the session property/company/compatibility binding, current active user and auth epoch, registered web-session digest, active membership, active non-deleted property and company. It never looks at request-supplied IDs or the user's fallback/default Property. No API, route, permission, session lifecycle, database schema, or underlying access decision changes.
+- IVORQ prototype top navigation shows the real verified Property and authenticated user's initials/full accessible name, accepting direct or wrapped existing UserResource shape. Unverified property/identity displays honest unavailable state. Small-screen property wraps and the existing horizontal navigation remains scrollable. The previous literal sample resort and initials are removed. The global-search control is noninteractive and explicitly unavailable; no fake shortcut, no new search endpoint or permission grant.
+- Existing independent `AppLayout` pages are not redesigned in this bounded package. Global search remains a separately governed feature.
+
+## Validation
+
+- Isolated PostgreSQL guard: WorkspaceShellContextTest 5/76 assertions, ProcurementBrowserSessionTest 3/200, SecP01SessionGovernanceTest 4/15, NotificationScopedSessionTest 3/61. Includes real recorded browser session, no default fallback, mismatched alias/company, revoked session/membership; actual user and renamed property projection. Existing browser mutation and notification security tests remain green.
+- Actual built Chromium: two independent synthetic tenants log in through the real Cloud Name and credentials flow, load actual Notification Center and resolve the correct property/identity on 1440 and 390 widths. Other tenant property and literal sample absent; nonfunctional global input/shortcut removed; no browser page errors. Final mobile full fixture property name fits within its wrapped header. TypeScript and production Vite build pass.
+- Fresh exact F24 baseline and F25 candidate diagnostic parity: NotificationScopedSessionTest 3/61 and FrontDeskArrivalWorkspaceTest 2 passed/4 errors/6 assertions on both. The same four `all() on array` errors at the same lines pre-exist; this is not a green Front Desk claim. No live systems, real guest data, production changes, or business transactions.

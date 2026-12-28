@@ -138,13 +138,22 @@ body {
   font-size: 12px;
 }
 
+.topbar-property {
+  display: block;
+  max-width: clamp(90px, 16vw, 200px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.global-search-unavailable .global-search-icon { top: 50%; transform: translateY(-50%); }
+.global-search-unavailable .global-search-input { cursor: default; color: rgba(255,255,255,0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) {
   .topbar { padding: 0 12px; }
   .topbar-brand { margin-right: 8px; }
   .global-search-container { flex-basis: 160px; margin: 0 6px; }
   .global-search-shortcut { display: none; }
   .topbar-right { gap: 8px; }
-  .topbar-right > span { display: none; }
+  .topbar-right > .topbar-property { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-width: clamp(90px, 29vw, 160px); white-space: normal; overflow-wrap: anywhere; line-height: 1.15; font-size: 11px; }
+  .global-search-unavailable { display: none; }
 }
 
 /* Notification Center */
