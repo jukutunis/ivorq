@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useForm, usePage } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import '../../../../css/ivorq-prototype.css';
 
 import IvorqLayout from '../../../Layouts/IvorqLayout';
@@ -15,8 +15,6 @@ import WorkCard from '../../../Components/Ivorq/housekeeping/WorkCard';
 import AttentionArea from '../../../Components/Ivorq/patterns/AttentionArea';
 import Button from '../../../Components/Ivorq/primitives/Button';
 import StatusBadge from '../../../Components/Ivorq/primitives/StatusBadge';
-
-declare const route: any;
 
 interface MigrationPlan {
   id: string;
@@ -191,7 +189,7 @@ export default function BankingMigrationControlWorkspace({ plans, target_intakes
 
   const submitCreate = (event: React.FormEvent) => {
     event.preventDefault();
-    createForm.post(route('finance.banking.migration.plan.create'), {
+    createForm.post('/finance/banking/migration/plan', {
       preserveScroll: true,
       onSuccess: () => {
         setShowCreateForm(false);
@@ -202,7 +200,7 @@ export default function BankingMigrationControlWorkspace({ plans, target_intakes
 
   const submitPropose = (event: React.FormEvent) => {
     event.preventDefault();
-    proposeForm.post(route('finance.banking.migration.target-intake.propose'), {
+    proposeForm.post('/finance/banking/migration/target-intake/propose', {
       preserveScroll: true,
       onSuccess: () => {
         setShowProposeForm(false);
@@ -213,7 +211,7 @@ export default function BankingMigrationControlWorkspace({ plans, target_intakes
 
   const submitRequestPilot = (event: React.FormEvent) => {
     event.preventDefault();
-    requestPilotForm.post(route('finance.banking.migration.pilot-authorization.request'), {
+    requestPilotForm.post('/finance/banking/migration/pilot-authorization/request', {
       preserveScroll: true,
       onSuccess: () => {
         setShowRequestPilotForm(false);
@@ -223,22 +221,19 @@ export default function BankingMigrationControlWorkspace({ plans, target_intakes
   };
 
   const submitPilotReview = (pilotAuthId: string, outcome: string) => {
-    const form = useForm<{ review_outcome: string }>({ review_outcome: outcome });
-    form.post(route('finance.banking.migration.pilot-authorization.review', { pilotAuth: pilotAuthId }), {
+    router.post(`/finance/banking/migration/pilot-authorization/${encodeURIComponent(pilotAuthId)}/review`, { review_outcome: outcome }, {
       preserveScroll: true,
     });
   };
 
   const submitReview = (intakeId: string, outcome: string) => {
-    const form = useForm<{ review_outcome: string }>({ review_outcome: outcome });
-    form.post(route('finance.banking.migration.target-intake.review', { intake: intakeId }), {
+    router.post(`/finance/banking/migration/target-intake/${encodeURIComponent(intakeId)}/review`, { review_outcome: outcome }, {
       preserveScroll: true,
     });
   };
 
   const requestDryRun = (planId: string) => {
-    const form = useForm({});
-    form.post(route('finance.banking.migration.plan.request-dry-run', { plan: planId }), {
+    router.post(`/finance/banking/migration/plan/${encodeURIComponent(planId)}/request-dry-run`, {}, {
       preserveScroll: true,
     });
   };
@@ -568,12 +563,7 @@ export default function BankingMigrationControlWorkspace({ plans, target_intakes
                             type="button"
                             size="sm"
                             variant="secondary"
-                            onClick={() => {
-                              const form = useForm({});
-                              form.post(route('finance.banking.migration.plan.request-dry-run', { plan: plan.id }), {
-                                preserveScroll: true,
-                              });
-                            }}
+                            onClick={() => requestDryRun(plan.id)}
                           >
                             Request Dry Run
                           </Button>

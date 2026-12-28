@@ -1,0 +1,8 @@
+# F22 — Banking Migration frontend transport compatibility
+
+Parent: F21 `bc8ba4643d4e66aa25099137e73d28839452dda8`. This package only repairs existing client transport. The existing route registry, controller, permission checks, control-plane workflow, separation of review and execution, and server-resolved property/actor/authority are unchanged. No migration, payment, cutover or execution is authorized or performed.
+
+- Six existing POST endpoint shapes replace ambient route-helper use; the duplicate dry-run click delegates to the existing handler. Dynamic plan, intake and pilot IDs are encoded. The existing click-time hook calls (invalid React hook usage) now use Inertia's imperative router with the same exact request fields and preserveScroll. Existing three top-level form hooks and success/reset behavior are unchanged.
+- TypeScript and the Vite production build pass. Actual Chromium/Inertia synthetic harness intercepts eight POSTs (create, propose, pilot request, dry-run request, both outcomes for intake and pilot), verifies the exact method/path/body, encoded IDs, all denied controls hidden, and zero page errors. No backend transaction occurred.
+- Six fresh isolated PostgreSQL diagnostics: candidate and exact F21 both 171 tests, 88 passed, 17 failures, 66 errors, 378 assertions. All normalized per-test signatures and counts match (including pre-existing session/validation adapter failures and plan status/creation assertions). The 29 target-intake action tests pass in each. This is bounded baseline parity, NOT a full backend green result or waiver of outstanding failures.
+- No policy, role, schema, accounting, transaction or production change. Independent exact source and targeted evidence review required before conditional fast-forward.
