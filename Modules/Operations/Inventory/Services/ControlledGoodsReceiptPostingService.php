@@ -3,6 +3,7 @@
 namespace Modules\Operations\Inventory\Services;
 
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -47,6 +48,32 @@ class ControlledGoodsReceiptPostingService
 
             $propertyId = $po->property_id;
             $this->assertControlledReceiptAuthority($propertyId, $po->id);
+
+            // HTTP validation is not the transactional authority: locations
+            // may disappear or be supplied by another service caller. Lock
+            // each distinct current-property, non-deleted location in stable
+            // ID order before any receipt or line is written.
+            $locationIds = [];
+            foreach ($lines as $line) {
+                $id = $line['inventory_location_id'] ?? null;
+                if (! is_string($id) || $id === '') {
+                    throw (new ModelNotFoundException)->setModel(InventoryLocation::class);
+                }
+                $locationIds[] = $id;
+            }
+            $locationIds = array_values(array_unique($locationIds));
+            if ($locationIds !== []) {
+                $availableIds = InventoryLocation::query()
+                    ->where('property_id', $propertyId)
+                    ->whereIn('id', $locationIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id');
+
+                if ($availableIds->count() !== count($locationIds)) {
+                    throw (new ModelNotFoundException)->setModel(InventoryLocation::class);
+                }
+            }
 
             $receiptNumber = 'GRN-'.now()->format('Ymd').'-'.strtoupper(Str::random(6));
             $now = Carbon::now();

@@ -1016,27 +1016,108 @@ class ControlledGoodsReceiptPostingTest extends PostgresTestCase
         $this->assertEquals($this->unit->id, $line->inventory_unit_id);
     }
 
-    public function test_location_is_validated(): void
+    #[DataProvider('invalidDraftLocations')]
+    public function test_location_is_validated(string $kind, bool $mixed): void
     {
-        $fakeLocationId = (string) Str::ulid();
+        $locationId = match ($kind) {
+            'missing' => (string) Str::ulid(),
+            'foreign' => InventoryLocation::create([
+                'property_id' => $this->propertyB->id,
+                'name' => 'Foreign GR destination',
+                'type' => 'internal',
+            ])->id,
+            'deleted' => $this->location->id,
+        };
+        if ($kind === 'deleted') {
+            $this->location->delete();
+        }
+        $line = fn (string $id) => [
+            'purchase_order_line_id' => $this->poLine->id,
+            'inventory_location_id' => $id,
+            'inventory_unit_id' => $this->unitId,
+            'received_quantity' => 1.000,
+            'idempotency_key' => (string) Str::ulid(),
+        ];
+        // A distinct real live location makes the mixed case valid-first even
+        // if the rejected destination was the original local location.
+        $valid = InventoryLocation::create([
+            'property_id' => $this->property->id,
+            'name' => 'Valid GR destination',
+            'type' => 'internal',
+        ]);
+        $lines = $mixed ? [$line($valid->id), $line($locationId)] : [$line($locationId)];
+        $before = [GoodsReceipt::count(), GoodsReceiptLine::count(), InventoryStockMovement::count()];
+        $receivedBefore = $this->poLine->fresh()->received_quantity;
 
-        $receipt = $this->postingService()->createDraft(
-            $this->po->id,
-            [[
+        try {
+            $this->postingService()->createDraft($this->po->id, $lines, $this->receiver->id);
+            $this->fail('A missing, deleted or foreign destination must not create a draft.');
+        } catch (ModelNotFoundException $e) {
+            $this->assertSame(InventoryLocation::class, $e->getModel());
+        }
+
+        $this->assertSame($before, [GoodsReceipt::count(), GoodsReceiptLine::count(), InventoryStockMovement::count()]);
+        $this->assertSame($receivedBefore, $this->poLine->fresh()->received_quantity);
+    }
+
+    public static function invalidDraftLocations(): array
+    {
+        return [
+            'missing' => ['missing', false],
+            'foreign' => ['foreign', false],
+            'soft deleted' => ['deleted', false],
+            'mixed valid and missing' => ['missing', true],
+            'mixed valid and foreign' => ['foreign', true],
+            'mixed valid and deleted' => ['deleted', true],
+        ];
+    }
+
+    public function test_valid_draft_can_use_multiple_and_repeated_scoped_locations(): void
+    {
+        $second = InventoryLocation::create([
+            'property_id' => $this->property->id,
+            'name' => 'Second GR destination',
+            'type' => 'internal',
+        ]);
+        // Reversed unique IDs plus a repeated valid destination must still
+        // produce one line for each explicitly requested receipt line.
+        $ids = [$this->location->id, $second->id];
+        rsort($ids, SORT_STRING);
+        $ids[] = $ids[0];
+        $before = $this->poLine->fresh()->received_quantity;
+        $receipt = $this->postingService()->createDraft($this->po->id,
+            array_map(fn ($id) => [
                 'purchase_order_line_id' => $this->poLine->id,
-                'inventory_location_id' => $fakeLocationId,
+                'inventory_location_id' => $id,
                 'inventory_unit_id' => $this->unitId,
-                'received_quantity' => 3.000,
+                'received_quantity' => 1.000,
                 'idempotency_key' => (string) Str::ulid(),
-            ]],
-            $this->receiver->id,
-        );
+            ], $ids), $this->receiver->id);
+        $this->assertSame(GoodsReceiptStatusEnum::Draft, $receipt->status);
+        $this->assertEqualsCanonicalizing($ids, $receipt->lines->pluck('inventory_location_id')->all());
+        $this->assertCount(3, $receipt->lines);
+        $this->assertSame($before, $this->poLine->fresh()->received_quantity);
+        $this->assertSame(0, InventoryStockMovement::count());
+    }
+
+    public function test_deleted_destination_after_valid_draft_still_blocks_posting(): void
+    {
+        $receipt = $this->createDraftReceipt();
         $receipt->status = GoodsReceiptStatusEnum::ConfirmationPending;
         $receipt->save();
         $this->confirm($this->receiver);
-
-        $this->expectException(ModelNotFoundException::class);
-        $this->postingService()->post($receipt, $this->receiver->id);
+        $this->location->delete();
+        $before = InventoryStockMovement::count();
+        $receivedBefore = $this->poLine->fresh()->received_quantity;
+        try {
+            $this->postingService()->post($receipt, $this->receiver->id);
+            $this->fail('A formerly valid but deleted destination cannot post.');
+        } catch (ModelNotFoundException $e) {
+            $this->assertSame(InventoryLocation::class, $e->getModel());
+        }
+        $this->assertSame($before, InventoryStockMovement::count());
+        $this->assertSame($receivedBefore, $this->poLine->fresh()->received_quantity);
+        $this->assertSame(GoodsReceiptStatusEnum::ConfirmationPending, $receipt->fresh()->status);
     }
 
     // ── 3.3 Quantity and receipt progression ───────────────────────────────
