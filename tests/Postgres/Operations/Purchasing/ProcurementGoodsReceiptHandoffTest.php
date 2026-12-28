@@ -9,6 +9,10 @@ use Modules\Foundation\Authorization\Models\Permission;
 use Modules\Foundation\Property\Models\Company;
 use Modules\Foundation\Property\Models\Property;
 use Modules\Foundation\User\Models\User;
+use Modules\Operations\Inventory\Models\InventoryLocation;
+use Modules\Operations\Inventory\Models\InventoryItem;
+use Modules\Operations\Inventory\Models\InventoryCategory;
+use Modules\Operations\Inventory\Models\InventoryUnit;
 use Modules\Operations\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Modules\Operations\Purchasing\Enums\PurchaseRequestStatusEnum;
 use Modules\Operations\Purchasing\Models\PurchaseOrder;
@@ -43,6 +47,10 @@ class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
         $department = $this->createDepartment($property);
         $category = VendorCategory::create(['property_id' => $property->id, 'category_code' => $prefix, 'name' => 'Synthetic category '.$prefix]);
         $vendor = Vendor::create(['company_id' => $property->company_id, 'vendor_category_id' => $category->id, 'vendor_code' => $prefix, 'name' => 'Synthetic vendor '.$prefix, 'is_active' => true, 'is_approved' => true]);
+        $location = InventoryLocation::create(['property_id' => $property->id, 'name' => 'Store '.$prefix, 'type' => 'store']);
+        $itemCategory = InventoryCategory::create(['property_id' => $property->id, 'name' => 'Receiving '.$prefix]);
+        $item = InventoryItem::create(['property_id' => $property->id, 'category_id' => $itemCategory->id, 'sku' => 'ITEM-'.$prefix, 'name' => 'Item '.$prefix, 'inventory_type' => 'goods', 'is_active' => true]);
+        $unit = InventoryUnit::create(['property_id' => $property->id, 'name' => 'Each', 'code' => 'EA']);
         $orders = [];
         foreach ([
             'controlled' => [PurchaseOrderStatusEnum::PartiallyReceived, 'inventory_goods_receipt'],
@@ -64,6 +72,16 @@ class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
                 'source_type' => $source, 'binding_reason' => 'isolated_handoff_projection_test',
                 'created_at' => now(), 'updated_at' => now(),
             ]);
+            if ($kind === 'controlled') {
+                foreach ([[10, 2], [5, 5], [7, 0]] as [$ordered, $received]) {
+                    DB::table('purchase_order_lines')->insert([
+                        'id' => (string) Str::ulid(), 'purchase_order_id' => $po->id,
+                        'inventory_item_id' => $item->id, 'description' => 'Synthetic receiving line',
+                        'unit_id' => $unit->id, 'ordered_quantity' => $ordered, 'received_quantity' => $received,
+                        'unit_cost' => 10, 'line_total' => $ordered * 10, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+            }
             $orders[$kind] = $po;
         }
         return $orders;
@@ -148,6 +166,7 @@ class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
         $this->assertTrue($response->inertiaProps('handoffRequested'));
         $this->assertSame($id, $response->inertiaProps('focusedPurchaseOrderId'));
         $this->assertFalse($response->inertiaProps('canReceive'));
+        $this->assertSame([], $response->inertiaProps('receivingLocations'));
         $this->assertFalse($response->inertiaProps('confirmationExists'));
         $this->assertSame([$id], array_column($response->inertiaProps('approvedPos'), 'id'));
         foreach ([$local['legacy']->id, $local['pending']->id, $foreign['controlled']->id, (string) Str::ulid(), ['invalid']] as $requested) {
@@ -183,4 +202,45 @@ class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
         $this->assertFalse($response->inertiaProps('confirmationExists'));
         $this->assertDatabaseCount('goods_receipts', 0);
     }
+    public function test_receiver_has_scoped_locations_and_remaining_quantity_and_creates_only_selected_draft_line(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture(['inventory.purchasing.goods-receipt.receive']);
+        $po = $local['controlled'];
+        $locationId = DB::table('inventory_locations')->where('property_id', $po->property_id)->value('id');
+        $foreignLocation = DB::table('inventory_locations')->where('property_id', $foreign['controlled']->property_id)->value('id');
+        $deleted = InventoryLocation::create(['property_id' => $po->property_id, 'name' => 'Deleted store', 'type' => 'store']);
+        $deleted->delete();
+        $this->login($company, $actor);
+        $response = $this->destination()->assertOk()->assertInertia();
+        $locations = $response->inertiaProps('receivingLocations');
+        $this->assertSame([$locationId], array_column($locations, 'id'));
+        $this->assertSame('Store LOCAL', $locations[0]['name']);
+        $lines = collect($response->inertiaProps('approvedPos')[0]['lines']);
+        $this->assertEqualsCanonicalizing([8, 0, 7], $lines->pluck('remaining_quantity')->all());
+        $line = $lines->first(fn ($line) => $line['remaining_quantity'] == 8);
+        $this->assertSame('Each', $line['unit']['name']);
+        $data = ['purchase_order_id' => $po->id, 'lines' => [[
+            'purchase_order_line_id' => $line['id'], 'inventory_location_id' => $locationId,
+            'inventory_unit_id' => $line['unit_id'], 'received_quantity' => 3,
+        ]]];
+        foreach ([$foreignLocation, $deleted->id] as $bad) {
+            $invalid = $data;
+            $invalid['lines'][0]['inventory_location_id'] = $bad;
+            $this->clearContext();
+            $this->postJson('/operations/inventory/goods-receipts', $invalid)->assertUnprocessable()
+                ->assertJsonValidationErrors('lines.0.inventory_location_id');
+            $this->assertDatabaseCount('goods_receipts', 0);
+        }
+        $this->clearContext();
+        $this->post('/operations/inventory/goods-receipts', $data)->assertRedirect();
+        $this->assertDatabaseCount('goods_receipts', 1);
+        $this->assertDatabaseHas('goods_receipts', ['purchase_order_id' => $po->id, 'property_id' => $po->property_id, 'status' => 'DRAFT']);
+        $this->assertDatabaseCount('goods_receipt_lines', 1);
+        $this->assertDatabaseHas('goods_receipt_lines', [
+            'purchase_order_line_id' => $line['id'], 'inventory_location_id' => $locationId,
+            'inventory_unit_id' => $line['unit_id'], 'received_quantity' => 3, 'stock_movement_id' => null,
+        ]);
+        $this->assertDatabaseHas('purchase_order_lines', ['id' => $line['id'], 'received_quantity' => 2]);
+    }
+
 }

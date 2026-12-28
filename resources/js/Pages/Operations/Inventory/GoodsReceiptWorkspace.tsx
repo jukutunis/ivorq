@@ -69,16 +69,23 @@ interface GoodsReceipt {
     created_at: string;
 }
 
+interface ReceivingLocation {
+    id: string;
+    name: string;
+    type: string;
+}
+
 interface Props {
     approvedPos: PurchaseOrder[];
     recentReceipts: GoodsReceipt[];
     confirmationExists: boolean;
     canReceive: boolean;
+    receivingLocations: ReceivingLocation[];
     handoffRequested: boolean;
     focusedPurchaseOrderId: string | null;
 }
 
-export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, confirmationExists, canReceive, handoffRequested, focusedPurchaseOrderId }: Props) {
+export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, confirmationExists, canReceive, receivingLocations, handoffRequested, focusedPurchaseOrderId }: Props) {
     const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
     const [showCreateForm, setShowCreateForm] = useState(false);
 
@@ -95,25 +102,35 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
     const selectPO = (po: PurchaseOrder) => {
         if (!canReceive) return;
         setSelectedPO(po);
-        form.setData('purchase_order_id', po.id);
-        form.setData('lines', po.lines.map(l => ({
+        form.clearErrors();
+        form.setData({
+            purchase_order_id: po.id,
+            lines: po.lines.filter(l => Number(l.remaining_quantity) > 0 && l.unit?.id === l.unit_id && l.inventory_item).map(l => ({
             purchase_order_line_id: l.id,
             inventory_location_id: '',
             inventory_unit_id: l.unit_id || '',
             received_quantity: 0,
-        })));
+            })),
+        });
         setShowCreateForm(true);
     };
 
-    const updateLine = (index: number, field: string, value: string | number) => {
-        const newLines = [...form.data.lines];
-        (newLines[index] as any)[field] = value;
-        form.setData('lines', newLines);
+    const updateLine = (index: number, changes: Partial<(typeof form.data.lines)[number]>) => {
+        form.setData('lines', form.data.lines.map((line, i) => i === index ? { ...line, ...changes } : line));
     };
+
+    const selectedLines = form.data.lines.filter(line => line.received_quantity > 0);
+    const validSelection = selectedLines.length > 0 && selectedLines.every(line => {
+        const source = selectedPO?.lines.find(l => l.id === line.purchase_order_line_id);
+        return source && line.received_quantity >= 0.001 &&
+            line.received_quantity <= Number(source.remaining_quantity.toFixed(3)) &&
+            receivingLocations.some(location => location.id === line.inventory_location_id);
+    });
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!canReceive) return;
+        if (!canReceive || !validSelection) return;
+        form.transform(data => ({ ...data, lines: data.lines.filter(line => line.received_quantity > 0) }));
         form.post('/operations/inventory/goods-receipts', {
             onSuccess: () => {
                 setShowCreateForm(false);
@@ -227,9 +244,17 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                         </button>
                     </div>
                     <form onSubmit={handleSubmit} className="p-6">
+                        <p className="mb-4 text-sm text-gray-600">Enter quantities only for items received now. Leave other lines at zero to omit them from this draft.</p>
+                        {receivingLocations.length === 0 && <p role="status" className="mb-4 text-sm text-amber-700">No receiving locations are available in this property.</p>}
+                        {selectedPO.lines.filter(l => !form.data.lines.some(line => line.purchase_order_line_id === l.id)).map(line => (
+                            <div key={line.id} className="mb-3 rounded border p-3 text-sm text-gray-600">
+                                {line.inventory_item?.name ?? 'Unavailable item'} — {Number(line.remaining_quantity) <= 0 ? 'Fully received' : 'Inventory item or order unit unavailable'}
+                            </div>
+                        ))}
+                        {Object.values(form.errors).length > 0 && <div role="alert" className="mb-4 rounded border border-red-200 p-3 text-sm text-red-700">{Object.values(form.errors).map((error, i) => <p key={i}>{error}</p>)}</div>}
                         <div className="space-y-4">
                             {form.data.lines.map((line, idx) => {
-                                const poLine = selectedPO.lines[idx];
+                                const poLine = selectedPO.lines.find(l => l.id === line.purchase_order_line_id)!;
                                 return (
                                     <div key={poLine.id} className="border border-gray-200 rounded-lg p-4">
                                         <div className="flex items-center justify-between mb-2">
@@ -237,41 +262,37 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                                                 {poLine.inventory_item?.name ?? poLine.inventory_item_id}
                                             </span>
                                             <span className="text-xs text-gray-500">
-                                                Remaining: {poLine.remaining_quantity}
+                                                Remaining: {Number(poLine.remaining_quantity).toFixed(3)}
                                             </span>
                                         </div>
-                                        <div className="grid grid-cols-3 gap-3">
+                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                             <div>
-                                                <label className="block text-xs text-gray-500 mb-1">Location ID</label>
-                                                <input
-                                                    type="text"
+                                                <label htmlFor={'location-' + poLine.id} className="block text-xs text-gray-500 mb-1">Receiving location</label>
+                                                <select id={'location-' + poLine.id}
                                                     value={line.inventory_location_id}
-                                                    onChange={e => updateLine(idx, 'inventory_location_id', e.target.value)}
+                                                    onChange={e => updateLine(idx, { inventory_location_id: e.target.value })}
                                                     className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm"
-                                                    required
-                                                />
+                                                    required={line.received_quantity > 0}
+                                                >
+                                                    <option value="">Select location</option>
+                                                    {receivingLocations.map(location => <option key={location.id} value={location.id}>{location.name}{location.type ? ' — ' + location.type : ''}</option>)}
+                                                </select>
                                             </div>
                                             <div>
-                                                <label className="block text-xs text-gray-500 mb-1">UOM ID</label>
-                                                <input
-                                                    type="text"
-                                                    value={line.inventory_unit_id}
-                                                    onChange={e => updateLine(idx, 'inventory_unit_id', e.target.value)}
-                                                    className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm"
-                                                    required
-                                                />
+                                                <span className="block text-xs text-gray-500 mb-1">Order unit</span>
+                                                <div className="rounded bg-gray-50 px-3 py-1.5 text-sm">{poLine.unit?.name} ({poLine.unit?.code})</div>
                                             </div>
                                             <div>
-                                                <label className="block text-xs text-gray-500 mb-1">Qty Received</label>
+                                                <label htmlFor={'quantity-' + poLine.id} className="block text-xs text-gray-500 mb-1">Qty Received</label>
                                                 <input
+                                                    id={'quantity-' + poLine.id}
                                                     type="number"
                                                     step="0.001"
-                                                    min="0.001"
-                                                    max={poLine.remaining_quantity}
+                                                    min="0"
+                                                    max={Number(poLine.remaining_quantity.toFixed(3))}
                                                     value={line.received_quantity || ''}
-                                                    onChange={e => updateLine(idx, 'received_quantity', parseFloat(e.target.value) || 0)}
+                                                    onChange={e => updateLine(idx, { received_quantity: parseFloat(e.target.value) || 0 })}
                                                     className="w-full border border-gray-300 rounded px-3 py-1.5 text-sm"
-                                                    required
                                                 />
                                             </div>
                                         </div>
@@ -282,7 +303,7 @@ export default function GoodsReceiptWorkspace({ approvedPos, recentReceipts, con
                         <div className="mt-6 flex justify-end">
                             <button
                                 type="submit"
-                                disabled={form.processing}
+                                disabled={form.processing || !validSelection}
                                 className="bg-blue-600 text-white px-6 py-2 rounded text-sm hover:bg-blue-700 disabled:opacity-50"
                             >
                                 {form.processing ? 'Creating...' : 'Create Draft Receipt'}

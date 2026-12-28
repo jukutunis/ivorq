@@ -12,6 +12,7 @@ use Modules\Foundation\Authorization\Services\SensitiveActionConfirmationService
 use Modules\Operations\Inventory\Enums\GoodsReceiptExceptionResolutionTypeEnum;
 use Modules\Operations\Inventory\Models\GoodsReceipt;
 use Modules\Operations\Inventory\Models\GoodsReceiptLineException;
+use Modules\Operations\Inventory\Models\InventoryLocation;
 use Modules\Operations\Inventory\Services\ControlledGoodsReceiptExceptionService;
 use Modules\Operations\Inventory\Services\ControlledGoodsReceiptPostingService;
 use Modules\Operations\Purchasing\Enums\PurchaseOrderStatusEnum;
@@ -54,6 +55,16 @@ class GoodsReceiptController extends Controller
             ->orderByDesc('purchase_orders.created_at')
             ->get();
 
+        // Append the existing remaining-quantity accessor only on this projection.
+        foreach ($approvedPos as $order) {
+            $order->lines->each(fn ($line) => $line->append('remaining_quantity'));
+        }
+        $receivingLocations = $canReceive
+            ? InventoryLocation::query()
+                ->where('property_id', app(CurrentPropertyService::class)->resolveOrFail())
+                ->orderBy('name')->orderBy('id')->get(['id', 'name', 'type'])
+            : collect();
+
         $recentReceipts = GoodsReceipt::query()
             ->with(['purchaseOrder.vendor', 'lines.inventoryItem', 'lines.stockMovement', 'receivedBy'])
             ->orderByDesc('created_at')
@@ -86,6 +97,7 @@ class GoodsReceiptController extends Controller
             'recentReceipts' => $recentReceipts,
             'confirmationExists' => $confirmationExists,
             'canReceive' => $canReceive,
+            'receivingLocations' => $receivingLocations,
             'handoffRequested' => $handoffRequested,
             'focusedPurchaseOrderId' => $focusedPurchaseOrderId,
         ]);
@@ -134,7 +146,12 @@ class GoodsReceiptController extends Controller
             'purchase_order_id' => 'required|string',
             'lines' => 'required|array|min:1',
             'lines.*.purchase_order_line_id' => 'required|string',
-            'lines.*.inventory_location_id' => 'required|string',
+            'lines.*.inventory_location_id' => [
+                'required', 'string',
+                Rule::exists('inventory_locations', 'id')
+                    ->where('property_id', app(CurrentPropertyService::class)->resolveOrFail())
+                    ->whereNull('deleted_at'),
+            ],
             'lines.*.inventory_unit_id' => 'required|string',
             'lines.*.received_quantity' => 'required|numeric|min:0.001',
         ]);
