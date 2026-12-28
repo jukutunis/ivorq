@@ -26,9 +26,18 @@ class PurchaseOrderLine extends Model
         'line_total' => 'decimal:2',
     ];
 
+    public function remainingQuantityDecimal(): string
+    {
+        // PO quantities are stored at three decimal places. Subtract before
+        // converting the public accessor to its existing JSON number shape.
+        $remaining = bcsub($this->ordered_quantity ?? '0.000', $this->received_quantity ?? '0.000', 3);
+
+        return bccomp($remaining, '0.000', 3) > 0 ? $remaining : '0.000';
+    }
+
     public function getRemainingQuantityAttribute(): float
     {
-        return max(0, $this->ordered_quantity - $this->received_quantity);
+        return (float) $this->remainingQuantityDecimal();
     }
 
     public function purchaseOrder(): BelongsTo

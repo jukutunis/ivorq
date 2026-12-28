@@ -177,7 +177,7 @@ class ControlledGoodsReceiptExceptionService
                 if (bccomp($resolvedAcceptedQuantity, '0.000', 3) <= 0
                     || bccomp($resolvedAcceptedQuantity, (string) $line->received_quantity, 3) >= 0
                     || bccomp($resolvedAcceptedQuantity, (string) $locked->observed_quantity, 3) > 0
-                    || bccomp($resolvedAcceptedQuantity, (string) $poLine->remaining_quantity, 3) > 0) {
+                    || bccomp($resolvedAcceptedQuantity, $poLine->remainingQuantityDecimal(), 3) > 0) {
                     throw new DomainException('Accepted quantity must reduce the Draft quantity within observed and Purchase Order capacity.');
                 }
 

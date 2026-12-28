@@ -1100,6 +1100,70 @@ class ControlledGoodsReceiptPostingTest extends PostgresTestCase
         $this->assertEquals(PurchaseOrderStatusEnum::FullyReceived, $po->status);
     }
 
+    public static function fractionalReceiptCases(): array
+    {
+        return [
+            'three tenths minus one tenth' => ['0.300', 0.100, 0.200],
+            'nine tenths minus eight tenths' => ['0.900', 0.800, 0.100],
+            'three thousandths minus two thousandths' => ['0.003', 0.002, 0.001],
+        ];
+    }
+
+    #[DataProvider('fractionalReceiptCases')]
+    public function test_fractional_exact_terminal_receipt_stays_within_capacity(string $ordered, float $first, float $last): void
+    {
+        $this->poLine->ordered_quantity = $ordered;
+        $this->poLine->save();
+        $firstReceipt = $this->createPostedReceipt($first);
+        $this->assertSame(GoodsReceiptStatusEnum::Posted, $firstReceipt->status);
+        $this->assertSame(PurchaseOrderStatusEnum::PartiallyReceived, $this->po->fresh()->status);
+
+        $lastReceipt = $this->createPostedReceipt($last);
+        $this->assertSame(GoodsReceiptStatusEnum::Posted, $lastReceipt->status);
+        $this->assertSame($ordered, $this->poLine->fresh()->received_quantity);
+        $this->assertSame(0.0, $this->poLine->fresh()->remaining_quantity);
+        $this->assertSame(PurchaseOrderStatusEnum::FullyReceived, $this->po->fresh()->status);
+        $this->assertSame(number_format($last, 3, '.', ''), $lastReceipt->lines->first()->stockMovement->quantity);
+        $this->assertSame(2, InventoryStockMovement::count());
+    }
+
+    public function test_fractional_draft_and_stale_post_over_capacity_are_rejected_without_movement(): void
+    {
+        $this->poLine->ordered_quantity = '0.300';
+        $this->poLine->save();
+        $stale = $this->createDraftReceipt(['0.201']);
+        $this->createPostedReceipt(0.100);
+
+        $line = $this->poLine->fresh();
+        $this->assertSame('0.100', $line->received_quantity);
+        $this->assertSame(0.2, $line->remaining_quantity);
+        $draftCount = GoodsReceipt::count();
+        foreach (['0.201', '0.2001'] as $invalid) {
+            try {
+                $this->createDraftReceipt([$invalid]);
+                $this->fail('Quantity exceeding remaining capacity was accepted');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('Over-receipt', $e->getMessage());
+            }
+            $this->assertSame($draftCount, GoodsReceipt::count());
+            $this->assertSame(1, InventoryStockMovement::count());
+        }
+
+        $stale->status = GoodsReceiptStatusEnum::ConfirmationPending;
+        $stale->save();
+        $this->confirm($this->receiver);
+        try {
+            $this->postingService()->post($stale, $this->receiver->id);
+            $this->fail('Stale draft exceeded the remaining capacity');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Over-receipt', $e->getMessage());
+        }
+        $this->assertSame(GoodsReceiptStatusEnum::ConfirmationPending, $stale->fresh()->status);
+        $this->assertSame('0.100', $this->poLine->fresh()->received_quantity);
+        $this->assertSame(1, InventoryStockMovement::count());
+        $this->assertNull($stale->fresh()->lines->first()->stock_movement_id);
+    }
+
     public function test_over_receipt_fails_closed(): void
     {
         $this->expectException(\RuntimeException::class);

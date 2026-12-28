@@ -2,6 +2,7 @@
 
 namespace Modules\Operations\Inventory\Services;
 
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -68,13 +69,18 @@ class ControlledGoodsReceiptPostingService
                     throw new RuntimeException('Line does not belong to the specified Purchase Order.');
                 }
 
-                $receivedQty = (float) $line['received_quantity'];
-                if ($receivedQty <= 0) {
+                $submittedQuantity = $line['received_quantity'];
+                if (! is_numeric($submittedQuantity) || ! is_finite((float) $submittedQuantity) || (float) $submittedQuantity <= 0) {
                     throw new RuntimeException('Received quantity must be positive.');
                 }
 
-                $remainingQty = (float) $poLine->remaining_quantity;
-                if ($receivedQty > $remainingQty) {
+                // Compare the submitted decimal before storage rounding, so
+                // excess precision cannot bypass the existing capacity guard.
+                $receivedQty = BigDecimal::of(is_float($submittedQuantity)
+                    ? json_encode($submittedQuantity, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)
+                    : trim((string) $submittedQuantity));
+                $remainingQty = $poLine->remainingQuantityDecimal();
+                if ($receivedQty->isGreaterThan($remainingQty)) {
                     throw new RuntimeException(
                         "Over-receipt: attempt to receive {$receivedQty} but only {$remainingQty} remaining."
                     );
@@ -90,7 +96,7 @@ class ControlledGoodsReceiptPostingService
                 $receiptLine->setAttribute('inventory_item_id', $poLine->inventory_item_id);
                 $receiptLine->setAttribute('inventory_location_id', $line['inventory_location_id']);
                 $receiptLine->setAttribute('inventory_unit_id', $poLine->unit_id ?? $line['inventory_unit_id']);
-                $receiptLine->setAttribute('received_quantity', $receivedQty);
+                $receiptLine->setAttribute('received_quantity', (string) $receivedQty);
                 $receiptLine->setAttribute('posting_disposition', GoodsReceiptLinePostingDispositionEnum::Accepted->value);
                 $receiptLine->setAttribute('idempotency_key', $line['idempotency_key'] ?? (string) Str::ulid());
                 $receiptLine->setAttribute('created_by', $actorId);
@@ -234,10 +240,10 @@ class ControlledGoodsReceiptPostingService
 
                 $poLine = PurchaseOrderLine::findOrFail($line->purchase_order_line_id);
 
-                $remainingQty = (float) $poLine->remaining_quantity;
-                $receiptQty = (float) $line->received_quantity;
+                $remainingQty = $poLine->remainingQuantityDecimal();
+                $receiptQty = (string) $line->received_quantity;
 
-                if ($receiptQty > $remainingQty) {
+                if (bccomp($receiptQty, $remainingQty, 3) > 0) {
                     throw new RuntimeException(
                         "Over-receipt: attempt to receive {$receiptQty} but only {$remainingQty} remaining on PO line."
                     );
@@ -278,7 +284,7 @@ class ControlledGoodsReceiptPostingService
                     ->where('id', $line->id)
                     ->update(['stock_movement_id' => $stockMovement->id]);
 
-                $poLine->received_quantity = bcadd((string) $poLine->received_quantity, (string) $receiptQty, 3);
+                $poLine->received_quantity = bcadd((string) $poLine->received_quantity, $receiptQty, 3);
                 $poLine->save();
             }
 
