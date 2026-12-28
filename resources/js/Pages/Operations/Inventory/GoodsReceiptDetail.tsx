@@ -58,7 +58,7 @@ interface GoodsReceipt {
 
 interface Props {
     receipt: GoodsReceipt;
-    capabilities: { canReport: boolean; canResolve: boolean };
+    capabilities: { canViewWorkspace: boolean; canReceive: boolean; canReport: boolean; canResolve: boolean };
     exceptionOptions: {
         discrepancyTypes: string[];
         inspectionResults: string[];
@@ -137,14 +137,16 @@ export default function GoodsReceiptDetail({ receipt, capabilities, exceptionOpt
                         PO: {receipt.purchase_order?.id?.slice(-8) ?? '—'} | Vendor: {receipt.purchase_order?.vendor?.name ?? '—'}
                     </p>
                 </div>
-                <Link href="/operations/inventory/goods-receipts" className="text-sm text-blue-600 hover:text-blue-800">
-                    &larr; Back to Receipts
-                </Link>
+                {capabilities.canViewWorkspace && (
+                    <Link href="/operations/inventory/goods-receipts" className="text-sm text-blue-600 hover:text-blue-800">
+                        &larr; Back to Receipts
+                    </Link>
+                )}
             </div>
 
             {/* Status */}
             <div className="bg-white rounded-lg shadow p-6 mb-6">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                     <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
                         isPosted ? 'bg-green-100 text-green-700' :
                         isVoided ? 'bg-red-100 text-red-700' :
@@ -153,13 +155,13 @@ export default function GoodsReceiptDetail({ receipt, capabilities, exceptionOpt
                     }`}>
                         {receipt.status}
                     </span>
-                    {isDraft && (
+                    {isDraft && capabilities.canReceive && (
                         <button onClick={handleConfirm} disabled={confirmForm.processing || openExceptions.length > 0 || acceptedLines.length === 0}
                             className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700 disabled:opacity-50">
                             Confirm Readiness
                         </button>
                     )}
-                    {isConfirmationPending && (
+                    {isConfirmationPending && capabilities.canReceive && (
                         <>
                             <Link href="/system/sensitive-action-confirmation"
                                 className="bg-amber-600 text-white px-4 py-2 rounded text-sm hover:bg-amber-700">
@@ -177,7 +179,7 @@ export default function GoodsReceiptDetail({ receipt, capabilities, exceptionOpt
                         Received: {new Date(receipt.received_at).toLocaleString()}
                     </p>
                 )}
-                {isDraft && (openExceptions.length > 0 || acceptedLines.length === 0) && (
+                {isDraft && capabilities.canReceive && (openExceptions.length > 0 || acceptedLines.length === 0) && (
                     <p className="text-sm text-amber-700 mt-3">
                         Confirmation is blocked until all exceptions are resolved and at least one line is accepted.
                     </p>

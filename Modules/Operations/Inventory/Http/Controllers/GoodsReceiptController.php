@@ -103,8 +103,19 @@ class GoodsReceiptController extends Controller
         ]);
     }
 
-    public function show(GoodsReceipt $goodsReceipt): InertiaResponse
+    public function show(Request $request, GoodsReceipt $goodsReceipt): InertiaResponse
     {
+        $actor = $request->user();
+        $canReceive = $actor?->checkPermissionTo(ControlledGoodsReceiptExceptionService::REPORT_PERMISSION) === true;
+        $canViewWorkspace = $canReceive || $actor?->checkPermissionTo('inventory.ledger.view') === true;
+        $canResolve = $actor?->checkPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION) === true;
+
+        // Keep the existing property-scoped binding and explicitly fail closed
+        // if no active, matching property was resolved. Exception resolvers
+        // need the direct detail route for their existing workflow/redirects.
+        abort_unless(app(CurrentPropertyService::class)->getPropertyId() === $goodsReceipt->property_id, 404);
+        abort_unless($canViewWorkspace || $canResolve, 403, 'Unauthorized.');
+
         $goodsReceipt->load([
             'purchaseOrder.vendor',
             'purchaseOrder.purchaseRequest',
@@ -122,11 +133,18 @@ class GoodsReceiptController extends Controller
             'voidedBy',
         ]);
 
+        // Same read-only remaining-quantity projection as the workspace.
+        foreach ($goodsReceipt->lines as $line) {
+            $line->purchaseOrderLine?->append('remaining_quantity');
+        }
+
         return Inertia::render('Operations/Inventory/GoodsReceiptDetail', [
             'receipt' => $goodsReceipt,
             'capabilities' => [
-                'canReport' => auth()->user()->hasPermissionTo(ControlledGoodsReceiptExceptionService::REPORT_PERMISSION),
-                'canResolve' => auth()->user()->hasPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION),
+                'canViewWorkspace' => $canViewWorkspace,
+                'canReceive' => $canReceive,
+                'canReport' => $canReceive,
+                'canResolve' => $canResolve,
             ],
             'exceptionOptions' => [
                 'discrepancyTypes' => array_map(fn ($case) => $case->value, DiscrepancyTypeEnum::cases()),
@@ -138,7 +156,7 @@ class GoodsReceiptController extends Controller
 
     public function createDraft(Request $request): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo('inventory.purchasing.goods-receipt.receive')) {
+        if (! auth()->user()->checkPermissionTo('inventory.purchasing.goods-receipt.receive')) {
             abort(403, 'Unauthorized.');
         }
 
@@ -169,7 +187,7 @@ class GoodsReceiptController extends Controller
 
     public function submitForConfirmation(GoodsReceipt $goodsReceipt): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo('inventory.purchasing.goods-receipt.receive')) {
+        if (! auth()->user()->checkPermissionTo('inventory.purchasing.goods-receipt.receive')) {
             abort(403, 'Unauthorized.');
         }
 
@@ -180,7 +198,7 @@ class GoodsReceiptController extends Controller
 
     public function post(GoodsReceipt $goodsReceipt, Request $request): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo('inventory.purchasing.goods-receipt.receive')) {
+        if (! auth()->user()->checkPermissionTo('inventory.purchasing.goods-receipt.receive')) {
             abort(403, 'Unauthorized.');
         }
 
@@ -192,7 +210,7 @@ class GoodsReceiptController extends Controller
 
     public function reportException(GoodsReceipt $goodsReceipt, Request $request): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo(ControlledGoodsReceiptExceptionService::REPORT_PERMISSION)) {
+        if (! auth()->user()->checkPermissionTo(ControlledGoodsReceiptExceptionService::REPORT_PERMISSION)) {
             abort(403, 'Unauthorized.');
         }
 
@@ -218,7 +236,7 @@ class GoodsReceiptController extends Controller
 
     public function resolveException(GoodsReceiptLineException $exception, Request $request): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION)) {
+        if (! auth()->user()->checkPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION)) {
             abort(403, 'Unauthorized.');
         }
 
@@ -241,7 +259,7 @@ class GoodsReceiptController extends Controller
 
     public function voidReceipt(GoodsReceipt $goodsReceipt, Request $request): RedirectResponse
     {
-        if (! auth()->user()->hasPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION)) {
+        if (! auth()->user()->checkPermissionTo(ControlledGoodsReceiptExceptionService::RESOLVE_PERMISSION)) {
             abort(403, 'Unauthorized.');
         }
 

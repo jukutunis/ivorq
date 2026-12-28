@@ -243,4 +243,86 @@ class ProcurementGoodsReceiptHandoffTest extends PostgresTestCase
         $this->assertDatabaseHas('purchase_order_lines', ['id' => $line['id'], 'received_quantity' => 2]);
     }
 
+
+    private function receiptForOrder(PurchaseOrder $order, string $status = 'DRAFT'): string
+    {
+        app(CurrentPropertyService::class)->setPropertyId($order->property_id);
+        setPermissionsTeamId($order->property_id);
+        $line = DB::table('purchase_order_lines')->where('purchase_order_id', $order->id)->where('ordered_quantity', 10)->first();
+        $receipt = app(\Modules\Operations\Inventory\Services\ControlledGoodsReceiptPostingService::class)->createDraft(
+            $order->id,
+            [[
+                'purchase_order_line_id' => $line->id,
+                'inventory_location_id' => DB::table('inventory_locations')->where('property_id', $order->property_id)->value('id'),
+                'inventory_unit_id' => $line->unit_id,
+                'received_quantity' => 3,
+            ]],
+            $order->created_by,
+        );
+        if ($status !== 'DRAFT') {
+            DB::table('goods_receipts')->where('id', $receipt->id)->update(['status' => $status]);
+        }
+        $this->clearContext();
+        return $receipt->id;
+    }
+
+    private function detail(string $id)
+    {
+        $this->clearContext();
+        return $this->get('/operations/inventory/goods-receipts/'.$id);
+    }
+
+    public function test_receipt_detail_order_only_cannot_read_direct_local_receipt(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture();
+        foreach (['inventory.purchasing.goods-receipt.receive', 'inventory.purchasing.goods-receipt.exception.resolve'] as $permission) {
+            Permission::findOrCreate($permission, 'web');
+        }
+        $id = $this->receiptForOrder($local['controlled']);
+        $foreignId = $this->receiptForOrder($foreign['controlled']);
+        $this->login($company, $actor);
+        $this->detail($id)->assertForbidden();
+        $this->detail($foreignId)->assertNotFound();
+        $this->assertDatabaseHas('goods_receipts', ['id' => $id, 'status' => 'DRAFT']);
+    }
+
+    public function test_receipt_detail_ledger_view_can_read_without_mutation_capabilities(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture(['inventory.ledger.view']);
+        $id = $this->receiptForOrder($local['controlled'], 'CONFIRMATION_PENDING');
+        $foreignId = $this->receiptForOrder($foreign['controlled']);
+        $this->login($company, $actor);
+        $response = $this->detail($id)->assertOk()->assertInertia();
+        $this->assertSame(['canViewWorkspace' => true, 'canReceive' => false, 'canReport' => false, 'canResolve' => false], $response->inertiaProps('capabilities'));
+        $this->assertEquals(8, $response->inertiaProps('receipt')['lines'][0]['purchase_order_line']['remaining_quantity']);
+        $this->detail($foreignId)->assertNotFound();
+        foreach (['confirm', 'post', 'exceptions', 'void'] as $action) {
+            $this->clearContext();
+            $this->postJson('/operations/inventory/goods-receipts/'.$id.'/'.$action, [])->assertForbidden();
+        }
+        $this->assertDatabaseHas('goods_receipts', ['id' => $id, 'status' => 'CONFIRMATION_PENDING']);
+    }
+
+    public function test_receipt_detail_receiver_retains_controls_and_no_resolver_grant(): void
+    {
+        [$company, $actor, $local] = $this->fixture(['inventory.purchasing.goods-receipt.receive']);
+        $id = $this->receiptForOrder($local['controlled']);
+        $this->login($company, $actor);
+        $response = $this->detail($id)->assertOk()->assertInertia();
+        $this->assertSame(['canViewWorkspace' => true, 'canReceive' => true, 'canReport' => true, 'canResolve' => false], $response->inertiaProps('capabilities'));
+        $this->assertEquals(8, $response->inertiaProps('receipt')['lines'][0]['purchase_order_line']['remaining_quantity']);
+    }
+
+    public function test_receipt_detail_resolver_only_retains_existing_direct_workflow_without_workspace_or_receiving_grant(): void
+    {
+        [$company, $actor, $local, $foreign] = $this->fixture(['inventory.purchasing.goods-receipt.exception.resolve']);
+        $id = $this->receiptForOrder($local['controlled']);
+        $foreignId = $this->receiptForOrder($foreign['controlled']);
+        $this->login($company, $actor);
+        $this->destination()->assertForbidden();
+        $response = $this->detail($id)->assertOk()->assertInertia();
+        $this->assertSame(['canViewWorkspace' => false, 'canReceive' => false, 'canReport' => false, 'canResolve' => true], $response->inertiaProps('capabilities'));
+        $this->detail($foreignId)->assertNotFound();
+        $this->assertDatabaseHas('goods_receipts', ['id' => $id, 'status' => 'DRAFT']);
+    }
 }
