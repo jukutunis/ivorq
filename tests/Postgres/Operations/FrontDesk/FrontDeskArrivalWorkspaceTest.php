@@ -30,6 +30,10 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
     {
         parent::setUp();
 
+        // Inertia v3 defaults to js/pages; this repository's actual Vite resolver
+        // loads the case-sensitive js/Pages directory. Keep file existence checking.
+        config()->set('inertia.pages.paths', [resource_path('js/Pages')]);
+
         Carbon::setTestNow(Carbon::parse('2026-07-08 09:00:00'));
 
         $this->company = Company::create([
@@ -80,9 +84,8 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
 
     public function test_arrival_view_permission_required(): void
     {
-        $this->withSession($this->propertySession())
-            ->actingAs($this->actor, 'web')
-            ->get('/frontdesk/arrivals')
+        $this->loginWithRecordedProperty();
+        $this->get('/frontdesk/arrivals')
             ->assertForbidden();
     }
 
@@ -105,9 +108,8 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
         $roomId = $this->room('901');
         $reservationId = $this->reservation($guestId, 'RES-FDA-WEB', 'confirmed', '2026-07-08', $roomId);
 
-        $this->withSession($this->propertySession())
-            ->actingAs($this->actor, 'web')
-            ->get('/frontdesk/arrivals?property_id=fake&blocked_reason=fake&reservation_status=cancelled')
+        $this->loginWithRecordedProperty();
+        $this->get('/frontdesk/arrivals?property_id=fake&blocked_reason=fake&reservation_status=cancelled')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Ivorq/FrontDesk/FrontDeskWorkspace')
@@ -142,9 +144,8 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
         $otherGuest = $this->guest('Hidden Workspace Guest', $otherProperty);
         $this->reservation($otherGuest, 'RES-FDA-HIDDEN', 'confirmed', '2026-07-08', null, $otherProperty);
 
-        $this->withSession($this->propertySession())
-            ->actingAs($this->actor, 'web')
-            ->get('/frontdesk/arrivals')
+        $this->loginWithRecordedProperty();
+        $this->get('/frontdesk/arrivals')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('arrivalWorkspace.views.arrivingToday.0.reservation_id', $visibleReservation)
@@ -161,15 +162,13 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
 
         $before = $this->domainTableCounts();
 
-        $this->withSession($this->propertySession())
-            ->actingAs($this->actor, 'web')
-            ->get('/frontdesk/arrivals?guest_id=fake&status=IN_HOUSE&audit_actor=fake')
+        $this->loginWithRecordedProperty();
+        $this->get('/frontdesk/arrivals?guest_id=fake&status=IN_HOUSE&audit_actor=fake')
             ->assertOk();
 
         $this->assertSame($before, $this->domainTableCounts());
-        $this->withSession($this->propertySession())
-            ->actingAs($this->actor, 'web')
-            ->post('/frontdesk/arrivals', ['status' => 'IN_HOUSE'])
+        $this->clearRequestContext();
+        $this->post('/frontdesk/arrivals', ['status' => 'IN_HOUSE'])
             ->assertMethodNotAllowed();
     }
 
@@ -268,15 +267,21 @@ class FrontDeskArrivalWorkspaceTest extends PostgresTestCase
             ->all();
     }
 
-    /**
-     * @return array<string, string>
-     */
-    private function propertySession(): array
+    private function loginWithRecordedProperty(): void
     {
-        return [
-            'active_property_id' => $this->property->id,
-            'active_company_id' => $this->property->company_id,
-            'current_property_id' => $this->property->id,
-        ];
+        $this->clearRequestContext();
+        $login = $this->withSession(['login.tenant_id' => $this->company->id])->post('/login', [
+            'email' => $this->actor->email,
+            'password' => 'password',
+        ]);
+        $login->assertRedirect('/frontdesk');
+        $this->withCookie(config('session.cookie'), $login->getCookie(config('session.cookie'))->getValue())->withCredentials();
+        $this->clearRequestContext();
+    }
+
+    private function clearRequestContext(): void
+    {
+        auth()->forgetGuards();
+        app(CurrentPropertyService::class)->clear();
     }
 }
