@@ -1,0 +1,7 @@
+# F23 — Workspace navigation route compatibility
+
+Parent F22: `f3efb8976a548dd36083212ba3e9270515881a00`. The common top navigation previously linked to four unregistered GET paths. Inventory and Procurement now use the already registered `/operations/inventory` and `/operations/procurement` workspaces. Exact segment-aware active state covers their nested pages and existing `/purchasing` detail routes. Home and the five other unchanged route labels retain their actual targets. General Reports and AI Assistant lack a registered generic workspace, so are visibly unavailable and contain no href; the separately restricted Finance reporting route is not substituted or exposed as a general Reports module.
+
+No controller, route registration, authorization, property scope, business policy or backend operation changes. The existing controller/policy checks continue to govern access.
+
+TypeScript and Vite build pass; actual Chromium/Inertia synthetic 17 checks verify eight existing link paths, two unavailable items, two actual intercepted GET navigations, exact active state and prefix boundaries; no live request or transaction. Two fresh isolated PostgreSQL diagnostics match exact F22 baseline: 18 tests, 4 pass, 7 failures, 7 errors, 43 assertions, identical normalized per-test signatures. Existing session/test adapter and master-data fixture failures are not waived. This is a bounded frontend compatibility result, not full backend green. Independent exact review required before conditional fast-forward.
